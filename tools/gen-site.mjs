@@ -27,7 +27,7 @@ export const COUNTS = {
 
 // Axtarış sistemlərinin sahiblik kodları (Search Console və s. verir; gizli deyil) — oyunun ana səhifəsinə yazılır
 export const VERIFY = {
-  // 'google-site-verification': '...',
+  'google-site-verification': 'Ik885cTkeY966LOg_ls70r1rIwNTpA-1CP_WF_dvdBU',
   // 'msvalidate.01': '...',
 };
 const DATE = (l) => new Intl.DateTimeFormat(l, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(UPDATED));
