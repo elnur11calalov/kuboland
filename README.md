@@ -52,7 +52,11 @@ Fiqurları taxtaya sürüşdür, sıraları və sütunları doldur — partlası
 ### Performans (uzun oyunda donmama)
 - Hissəciklər üçün **sıfır-zibil** (struct-of-arrays, obyekt hovuzu) sistemi
 - Render dövrü yalnız animasiya olanda işləyir → batareyaya qənaət
-- Zəif cihazlarda avtomatik keyfiyyət endirmə (FPS monitoru)
+- Barmaqla aparılan fiqur ayrıca kiçik qatdadır (`drag-layer.js`): barmaq hərəkətində yalnız onun yeri dəyişir,
+  böyük lövhə yalnız hədəf xana dəyişəndə çəkilir
+- Görünməyən ekranlar (menyu, xəritə) oyun vaxtı tam söndürülür, fonun böyük işıqları donur
+- 3 sürət pilləsi (`perf.js`): kadrlar gecikirsə, oyun effektləri özü azaldır (telefon qızanda da); Ayarlar → Qrafika
+  ilə əl ilə seçilir. Ayarlarda versiya yazısına toxunanda son oyunun ölçüləri (FPS, toxunuş gecikməsi) görünür
 - Arxa plana keçəndə səs dayanır, oyun yaddaşa yazılır
 - Test: 1500 gedişlik avtomatik oyun — xəta yoxdur, yaddaş sabit (~5 MB), hər gediş < 4 ms
 

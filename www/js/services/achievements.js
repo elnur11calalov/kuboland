@@ -1,6 +1,7 @@
 // Uğurlar xidməti: göstəriciləri izləyir, yeni açılanları bildirir, mükafatı rewards.js ilə verir
 import { progress } from '../progress.js';
 import { rewards } from './rewards.js';
+import { whenIdle } from '../perf.js';
 import { evaluate, newlyReached, groupSummary } from '../achievements.js';
 
 function metrics() {
@@ -65,7 +66,7 @@ class Achievements {
 
   schedule() {
     clearTimeout(this._t);
-    this._t = setTimeout(() => this.check(), 600);
+    this._t = setTimeout(() => whenIdle(() => this.check()), 600);
   }
 
   claim(id) {

@@ -160,6 +160,19 @@ svg {
   opacity: calc(var(--heat) * 0.35);
   transition: opacity 0.8s;
 }
+/* Oyun ekranı: işıqlar yerində donur, fonla bir qata çəkilir (ui.js → _stillBg) */
+#bg.still .orb,
+#bg.still .stars {
+  animation: none;
+  will-change: auto;
+}
+/* Orta və yüngül sürət pilləsi (perf.js): oyunda canlı fon və istilik qatı yoxdur */
+[data-perf='0'] [data-screen='game'] .amb,
+[data-perf='1'] [data-screen='game'] .amb,
+[data-perf='0'] [data-screen='game'] .heat,
+[data-perf='1'] [data-screen='game'] .heat {
+  display: none;
+}
 
 /* ─── Kətan ─── */
 #game {
@@ -169,6 +182,18 @@ svg {
   z-index: 1;
   touch-action: none;
   transition: opacity 0.35s;
+}
+
+/* Barmaqla aparılan fiqur (drag-layer.js) — yalnız transform dəyişir */
+#dragPiece {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  visibility: hidden;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
 }
 
 /* ─── HUD ─── */
@@ -616,6 +641,10 @@ svg {
   inset: 0;
   z-index: 6;
   transition: opacity 0.35s, transform 0.4s;
+}
+/* Keçid bitəndən sonra görünməyən ekran tam söndürülür */
+.screen.off {
+  display: none !important;
 }
 [data-screen='journey'] #home,
 [data-screen='game'] #home {
@@ -1380,6 +1409,17 @@ svg {
   opacity: 1;
   background: var(--accent);
   color: #1a0b38;
+}
+.perf-rep pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  font: 600 12px/1.6 ui-monospace, monospace;
+  text-align: left;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .version {
   margin: 14px 0 0;

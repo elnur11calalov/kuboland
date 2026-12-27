@@ -342,8 +342,8 @@ class AudioEngine {
     this.reverb.buffer = this._impulse(1.8, 2.6);
     this.reverbWet = ctx.createGain();
     this.reverbWet.gain.value = 0.22;
-    this.reverb.connect(this.reverbWet);
     this.reverbWet.connect(this.master);
+    if (!this._lite) this.reverb.connect(this.reverbWet);
 
     this.sfxVerb = ctx.createGain();
     this.sfxVerb.gain.value = this.sfxOn ? 1 : 0;
@@ -381,6 +381,15 @@ class AudioEngine {
       }
     }
     return buf;
+  }
+
+  // Yüngül pillə (perf.js): əks-səda hesablanmır — səs axınının ən ağır hissəsidir
+  setLite(on) {
+    if (!!this._lite === !!on) return;
+    this._lite = !!on;
+    if (!this.ctx) return;
+    if (on) this.reverb.disconnect();
+    else this.reverb.connect(this.reverbWet);
   }
 
   get ready() {
@@ -919,11 +928,16 @@ class AudioEngine {
   // ─── Fon musiqisi (generativ; üslubu səs paketindən gəlir) ───
   _startMusic() {
     if (!this.ctx || this._music) {
-      if (this._music && this.ctx) this.musicBus.gain.setTargetAtTime(this._musicLevel, this.ctx.currentTime, 0.8);
+      // hər toxunuşda çağırılır — səviyyə dəyişməyibsə, yeni avtomatlaşdırma hadisəsi yaratma
+      if (this._music && this.ctx && this._busAt !== this._musicLevel) {
+        this._busAt = this._musicLevel;
+        this.musicBus.gain.setTargetAtTime(this._musicLevel, this.ctx.currentTime, 0.8);
+      }
       return;
     }
     const ctx = this.ctx;
     this.musicBus.gain.cancelScheduledValues(ctx.currentTime);
+    this._busAt = this._musicLevel;
     this.musicBus.gain.setTargetAtTime(this._musicLevel, ctx.currentTime, 1.2);
     const M = this.pack.music;
     const eighth = 60 / M.bpm / 2;

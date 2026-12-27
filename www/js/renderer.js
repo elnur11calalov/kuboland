@@ -1237,6 +1237,8 @@ export class Renderer {
     this.L = null;
     this.particles = new Particles(900);
     this.quality = 1;
+    this.maxDpr = 2;
+    this.texts = new Map();
     this.reducedMotion = false;
     this._spriteFn = (type, ci) => this.particleSprite(type, ci);
   }
@@ -1254,7 +1256,8 @@ export class Renderer {
   }
 
   resize(W, H, top, bottom) {
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.quality < 1 ? 1.5 : 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    this.texts.clear();
     this.W = W;
     this.H = H;
     this.canvas.width = Math.round(W * this.dpr);
@@ -1481,6 +1484,10 @@ export class Renderer {
 
   // Mətn spritı (bir dəfə yaradılır, sonra ucuz drawImage)
   makeText(text, size, colorTop, colorBottom, stroke = 'rgba(20,6,50,0.85)') {
+    // Eyni yazılar ("+100", "Seriya x2") təkrar-təkrar çıxır: hər dəfə yeni kətan yaratma
+    const key = [text, size, colorTop, colorBottom, stroke].join('|');
+    const old = this.texts.get(key);
+    if (old) return old;
     const font = `900 ${size}px Nunito, "Nunito Variable", system-ui, sans-serif`;
     const d = this.dpr;
     if (!this._meas) this._meas = makeCanvas(4, 4).getContext('2d');
@@ -1497,13 +1504,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     const cx = w / 2;
     const cy = h / 2 + size * 0.04;
-    ctx.save();
-    ctx.shadowColor = colorBottom;
-    ctx.shadowBlur = size * 0.45;
-    ctx.lineWidth = size * 0.2;
-    ctx.strokeStyle = stroke;
-    ctx.strokeText(text, cx, cy);
-    ctx.restore();
+    if (this.quality >= 1) {
+      ctx.save();
+      ctx.shadowColor = colorBottom;
+      ctx.shadowBlur = size * 0.45;
+      ctx.lineWidth = size * 0.2;
+      ctx.strokeStyle = stroke;
+      ctx.strokeText(text, cx, cy);
+      ctx.restore();
+    }
     ctx.lineWidth = size * 0.2;
     ctx.strokeStyle = stroke;
     ctx.strokeText(text, cx, cy);
@@ -1519,7 +1528,10 @@ export class Renderer {
     ctx.clip();
     ctx.fillText(text, cx, cy);
     ctx.restore();
-    return { img: c, w, h };
+    const sp = { img: c, w, h };
+    if (this.texts.size >= 32) this.texts.delete(this.texts.keys().next().value);
+    this.texts.set(key, sp);
+    return sp;
   }
 
   // ─── Köməkçi çəkmə ───
@@ -1874,9 +1886,6 @@ export class Renderer {
     // Hissəciklər
     this.particles.draw(ctx, this._spriteFn, this.quality);
 
-    // Sürüklənən fiqur
-    if (g.drag) this.drawDrag(g, now);
-
     // Uçan yazılar
     this.drawTexts(fx, now);
   }
@@ -2031,27 +2040,34 @@ export class Renderer {
     }
   }
 
-  drawDrag(g, now) {
-    const d = g.drag;
-    const p = g.tray[d.slot];
-    if (!p) return;
-    const { cell, trayCell } = this.L;
-    const t = Math.min(1, (now - d.t0) / 110);
-    const s = trayCell + (cell * d.scaleTarget - trayCell) * ease.outCubic(t);
-    const ctx = this.ctx;
-    const w = p.shape.w * s;
-    const h = p.shape.h * s;
-    const x = d.x - w / 2;
-    const y = d.y - h / 2;
-    // kölgə
+  // Sürüklənən fiqur öz kiçik kətanında (drag-layer.js) bir dəfə çəkilir, kölgəsi ilə
+  renderPiece(canvas, p) {
+    const s = this.L.cell;
+    const m = Math.ceil(Math.max(this.stylePad(s), s * 0.3));
+    const w = p.shape.w * s + m * 2;
+    const h = p.shape.h * s + m * 2;
+    const d = this.dpr;
+    canvas.width = Math.ceil(w * d);
+    canvas.height = Math.ceil(h * d);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(d, 0, 0, d, 0, 0);
     ctx.globalAlpha = 0.28;
     ctx.fillStyle = '#000';
     for (const [cx, cy] of p.shape.cells) {
-      rr(ctx, x + cx * s + s * 0.1, y + cy * s + s * 0.22, s * 0.9, s * 0.9, s * 0.18);
+      rr(ctx, m + cx * s + s * 0.1, m + cy * s + s * 0.22, s * 0.9, s * 0.9, s * 0.18);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    this.drawPiece(p.shape, p.color, x, y, s, 1, 1, p.gem ?? -1);
+    const main = this.ctx;
+    this.ctx = ctx;
+    try {
+      this.drawPiece(p.shape, p.color, m, m, s, 1, 1, p.gem ?? -1);
+    } finally {
+      this.ctx = main;
+    }
+    return { w, h };
   }
 
   drawTexts(fx, now) {

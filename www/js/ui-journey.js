@@ -9,7 +9,7 @@ import { THEME_BY_ID } from './config.js';
 import { getLevel, WORLDS, LEVELS_PER_WORLD, TOTAL_LEVELS, WORLD_COINS, worldIndex } from './levels.js';
 import { goalState, starThresholds, CHEST_STARS, chestReward } from './adventure.js';
 import { EXTRA_MOVES } from './game-adv.js';
-import { $, el, tap, esc } from './dom.js';
+import { $, el, tap, esc, replay } from './dom.js';
 
 // ─── Hədəf ikonları ───
 const S = (b) => `<svg viewBox="0 0 24 24" aria-hidden="true">${b}</svg>`;
@@ -307,9 +307,7 @@ const methods = {
     const mv = $('#advMoves');
     if (mv.textContent !== String(g.movesLeft)) {
       mv.textContent = g.movesLeft;
-      mv.parentElement.classList.remove('tick');
-      void mv.offsetWidth;
-      mv.parentElement.classList.add('tick');
+      replay(mv.parentElement, 'tick');
     }
     mv.parentElement.classList.toggle('low', g.movesLeft <= 3);
     $('#advMovesLbl').textContent = t('movesWord');
@@ -333,7 +331,7 @@ const methods = {
     $('#advStars')
       .querySelectorAll('i')
       .forEach((s, i) => {
-        s.innerHTML = STAR;
+        if (!s.firstChild) s.innerHTML = STAR;
         s.classList.toggle('on', i < st);
       });
   },

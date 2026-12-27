@@ -19,6 +19,13 @@ export function tap(node, fn) {
   });
 }
 
+// CSS animasiyasını yenidən başlat. Sinfi silib dərhal "offsetWidth" oxumaq bütün səhifəni yerindəcə
+// yenidən hesabladırdı (zəif telefonda kadr itirdi) — əvəzinə sinif iki kadr sonra qayıdır.
+export function replay(node, cls) {
+  node.classList.remove(cls);
+  requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add(cls)));
+}
+
 // İstifadəçi/buluddan gələn mətni HTML-ə yerləşdirməzdən əvvəl
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

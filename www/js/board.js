@@ -64,6 +64,29 @@ export function bestClearRows(rows, shape) {
   return best;
 }
 
+// Sürüklənən fiqur üçün ən yaxın uyğun yer (fx, fy — xana ilə, kəsr ədəd).
+// prev — indiki hədəf: yeni yer ondan nəzərəçarpacaq dərəcədə (KEEP) yaxın olmasa, hədəf dəyişmir.
+// Belə olmasa, barmaq iki xananın sərhədində buraxılanda bir neçə pikselə görə qonşu xanaya düşürdü.
+const REACH = 1.02;
+const KEEP = 0.24;
+export function nearestFit(rows, shape, fx, fy, prev = null) {
+  let best = null;
+  let bestD = REACH;
+  const rx = Math.round(fx);
+  const ry = Math.round(fy);
+  for (let y = ry - 1; y <= ry + 1; y++) {
+    for (let x = rx - 1; x <= rx + 1; x++) {
+      const d = Math.hypot(x - fx, y - fy);
+      if (d >= bestD || !canPlaceRows(rows, shape, x, y)) continue;
+      best = { x, y };
+      bestD = d;
+    }
+  }
+  if (!best || !prev || (prev.x === best.x && prev.y === best.y)) return best;
+  const pd = Math.hypot(prev.x - fx, prev.y - fy);
+  return pd < REACH && pd - bestD < KEEP && canPlaceRows(rows, shape, prev.x, prev.y) ? { x: prev.x, y: prev.y } : best;
+}
+
 export class Board {
   constructor() {
     this.rows = new Uint8Array(GRID);

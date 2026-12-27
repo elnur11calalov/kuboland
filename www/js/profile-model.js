@@ -100,8 +100,8 @@ export function missedDays(played, frozen, today, lookBack = 30) {
 }
 
 export function defaultSettings() {
-  // analytics: anonim istifadə statistikası (Ayarlarda söndürülür)
-  return { sfx: true, music: true, vibration: true, lang: null, reducedMotion: false, analytics: true };
+  // analytics: anonim istifadə statistikası (Ayarlarda söndürülür); gfx: auto | high | fast (perf.js)
+  return { sfx: true, music: true, vibration: true, lang: null, reducedMotion: false, gfx: 'auto', analytics: true };
 }
 
 export function freshState(settings = defaultSettings(), now = Date.now()) {

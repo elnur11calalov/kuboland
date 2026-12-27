@@ -261,6 +261,7 @@ const handlers = {
       if (value) haptics.medium();
     }
     if (key === 'reducedMotion') applyMotion(value);
+    if (key === 'gfx') game.perf.setMode(value);
     if (key === 'analytics') analytics.setEnabled(value);
     if (key === 'reminder' || key === 'reminderHour') reminders.reschedule();
     if (key === 'lang') {

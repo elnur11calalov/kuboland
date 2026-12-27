@@ -3,6 +3,7 @@
 // "changed" hadisəsini dinləyir (services/cloud-sync.js) — oyun heç vaxt gözləmir.
 import { storage } from './storage.js';
 import { THEMES, SOUND_PACKS } from './config.js';
+import { whenIdle } from './perf.js';
 import { ProfileModel, freshState, migrateV1, sanitizeState, todayKey, weekKey, COSMETICS } from './profile-model.js';
 import { emptyReplica, newReplicaId, sanitizeReplica } from './sync-merge.js';
 import { dailyKey } from './generator.js';
@@ -46,7 +47,8 @@ class Progress {
   save(now = false) {
     clearTimeout(this._saveT);
     if (now) storage.set(KEY, this.m.s);
-    else this._saveT = setTimeout(() => storage.set(KEY, this.m.s), 250);
+    // barmaq fiqur apararkən yazılmır (yazma zəif telefonda kadrı saxlayır), dərhal sonra yazılır
+    else this._saveT = setTimeout(() => whenIdle(() => storage.set(KEY, this.m.s)), 250);
   }
 
   // Sinxronlanan məlumat dəyişdi

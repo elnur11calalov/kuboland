@@ -16,6 +16,9 @@ import { installAdventure, ADV_SAVE_KEY } from './game-adv.js';
 import { analytics } from './services/analytics.js';
 import { reminders } from './services/reminders.js';
 import { boardSnap, DAILY_SHOT_KEY } from './share.js';
+import { nearestFit } from './board.js';
+import { TIERS, createGovernor, setDragging, afterFrame } from './perf.js';
+import { DragLayer } from './drag-layer.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const DAILY_SAVE_KEY = 'kuboland.save.daily.v1';
@@ -45,7 +48,14 @@ export class Game {
     this.forcedTray = null;
     this.raf = 0;
     this.last = 0;
-    this.perf = { acc: 0, frames: 0, downgraded: false };
+    this.chain = false; // əvvəlki kadr da ardıcıl idi (kadr sürəti yalnız onda ölçülür)
+    this.dirty = true; // lövhə yenidən çəkilməlidir
+    this.drawnAt = 0;
+    this.heavy = false; // son kadrda böyük kətan çəkilib
+    this.dragLayer = new DragLayer(canvas, this.renderer);
+    this.perf = createGovernor(progress.settings.gfx);
+    this.perf.onChange = () => this._applyTier();
+    this._applyTier(false);
     this.fx = {
       pop: new Float32Array(GRID * GRID),
       clearing: [],
@@ -81,21 +91,51 @@ export class Game {
 
   // ─── Render dövrü (yalnız animasiya olduqda işləyir → batareyaya qənaət) ───
   kick() {
-    if (!this.raf) {
-      this.last = performance.now();
-      this.raf = requestAnimationFrame(this.frame);
-    }
+    this.dirty = true;
+    this._loop();
+  }
+
+  _loop() {
+    if (this.raf) return;
+    this.last = performance.now();
+    this.chain = false;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  // Sürət pilləsi: kətanın dəqiqliyi, hissəciklərin sayı, fonun canlılığı (perf.js)
+  _applyTier(relayout = true) {
+    const p = TIERS[this.perf.tier];
+    const r = this.renderer;
+    r.maxDpr = p.dpr;
+    r.quality = p.quality;
+    r.particles.limit = p.particles;
+    document.documentElement.dataset.perf = this.perf.tier;
+    audio.setLite(this.perf.tier === 0);
+    if (relayout && this.ui.relayout) this.ui.relayout();
   }
 
   frame() {
     this.raf = 0;
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    if (this.chain) this.perf.frame(now - this.last);
+    else this.drawnAt = this.last; // fasilədən sonra: effektlərin vaxtı buradan sayılır
     this.last = now;
     try {
-      this.update(dt, now);
-      this.renderer.draw(this, now);
-      this._perf(dt);
+      this._dragFrame(now);
+      // Fiqur barmaqla gedəndə lövhə dəyişmirsə, yenidən çəkilmir: yalnız fiqurun öz qatı tərpənir.
+      // Partlayacaq xəttin yanıb-sönməsi üçün saniyədə ~25 kadr kifayətdir.
+      // Telefon çatdırmırsa, əvvəlki partlayışın effektləri barmaq fiqur apararkən ən çoxu iki kadrdan bir çəkilir:
+      // aradakı yüngül kadrlar fiqurundur.
+      const gap = now - this.drawnAt;
+      const pulse = this.drag && this.preview && this.preview.lines > 0 && gap > 38;
+      const share = !!this.drag && this.perf.strained && (this.heavy || gap < 30);
+      this.heavy = this.dirty || pulse || (!share && this.isAnimating(now));
+      if (this.heavy) {
+        this.dirty = false;
+        this.drawnAt = now;
+        this.update(Math.min(0.05, Math.max(0, gap / 1000)), now);
+        this.renderer.draw(this, now);
+      }
     } catch (err) {
       // Heç bir xəta oyunu dondurmamalıdır
       console.error(err);
@@ -103,30 +143,15 @@ export class Game {
       this.renderer.ctx.globalAlpha = 1;
       this.renderer.ctx.globalCompositeOperation = 'source-over';
     }
-    if (this.isAnimating(now)) this.raf = requestAnimationFrame(this.frame);
-  }
-
-  _perf(dt) {
-    const p = this.perf;
-    if (p.downgraded || dt <= 0) return;
-    p.acc += dt;
-    p.frames++;
-    if (p.frames >= 120) {
-      const avg = p.acc / p.frames;
-      if (avg > 1 / 38) {
-        p.downgraded = true;
-        this.renderer.quality = 0.5;
-        this.renderer.particles.limit = 320;
-        this.ui.relayout && this.ui.relayout();
-      }
-      p.acc = 0;
-      p.frames = 0;
-    }
+    // Yavaşlama görünübsə, pillə fiqur əldə olmayanda dəyişir
+    if (!this.drag) this.perf.apply();
+    this.chain = !!this.drag || this.isAnimating(now);
+    if (this.chain) this.raf = requestAnimationFrame(this.frame);
   }
 
   isAnimating(now) {
     const fx = this.fx;
-    if (this.drag || this.bombMode) return true;
+    if (this.bombMode) return true;
     if (this.renderer.particles.count) return true;
     if (fx.clearing.length || fx.beams.length || fx.rings.length || fx.texts.length) return true;
     if (fx.trayAppear[0] || fx.trayAppear[1] || fx.trayAppear[2]) return true;
@@ -492,7 +517,6 @@ export class Game {
 
   _down(e) {
     e.preventDefault();
-    audio.unlock();
     if (this.state !== 'play' || !this.L) return;
     const x = e.clientX;
     const y = e.clientY;
@@ -531,7 +555,6 @@ export class Game {
     if (slot < 0 || bd > L.cell * L.cell * 0.9) return;
     const p = this.tray[slot];
     if (!p || p.used) return;
-    if (this.fx.trayAppear[slot] && performance.now() < this.fx.trayAppear[slot]) return;
 
     try {
       this.canvas.setPointerCapture(e.pointerId);
@@ -540,41 +563,48 @@ export class Game {
     const ph = p.shape.h * L.cell;
     const lift = touch ? ph / 2 + L.cell * 1.15 : 0;
     const now = performance.now();
-    const tr = this.renderer.trayPieceRect(slot, p.shape, L.trayCell);
+    const sl = L.slots[slot];
     this.drag = {
       slot,
       pid: e.pointerId,
       px: x,
       py: y,
-      x: tr.x + (p.shape.w * L.trayCell) / 2,
-      y: tr.y + (p.shape.h * L.trayCell) / 2,
-      sx: tr.x + (p.shape.w * L.trayCell) / 2,
-      sy: tr.y + (p.shape.h * L.trayCell) / 2,
+      // səbətdəki yerindən barmağın üstünə qədər olan məsafə: götürüləndə 110 ms-də sıfıra enir
+      ox: sl.cx - x,
+      oy: sl.cy - (y - lift),
       lift,
       t0: now,
-      scaleTarget: 1,
       moved: false,
     };
+    // Fiqur yenicə gəlirsə belə, dərhal götürülür
+    this.fx.trayAppear[slot] = 0;
     this.fx.trayReturn[slot] = null;
-    this._dragPos(now);
-    audio.pick();
-    haptics.light();
-    if (this.tutorial) this.ui.tutorial(false);
+    setDragging(true);
     this.kick();
+    afterFrame(() => {
+      audio.pick();
+      haptics.light();
+    });
+    if (this.tutorial) this.ui.tutorial(false);
   }
 
+  // Fiqurun mərkəzi və xana ölçüsü. Barmağın hərəkəti HƏMİŞƏ 1:1 ötürülür;
+  // yalnız götürülmə anındakı "qalxma" zamana bağlıdır.
   _dragPos(now) {
     const d = this.drag;
-    const k = ease.outCubic(Math.min(1, (now - d.t0) / 120));
-    // barmaq altında deyil, bir az yuxarıda (fiqur görünsün)
-    const tx = d.px;
-    const ty = d.py - d.lift;
-    d.x = d.sx + (tx - d.sx) * k;
-    d.y = d.sy + (ty - d.sy) * k;
-    if (k >= 1) {
-      d.sx = tx;
-      d.sy = ty;
+    const L = this.L;
+    const k = ease.outCubic(Math.min(1, (now - d.t0) / 110));
+    return { x: d.px + d.ox * (1 - k), y: d.py - d.lift + d.oy * (1 - k), s: L.trayCell + (L.cell - L.trayCell) * k };
+  }
+
+  _dragFrame(now) {
+    if (!this.drag) {
+      setDragging(false);
+      this.dragLayer.hide();
+      return;
     }
+    const q = this._dragPos(now);
+    this.dragLayer.show(this.tray[this.drag.slot], q.x, q.y, q.s);
   }
 
   _move(e) {
@@ -593,15 +623,13 @@ export class Game {
     d.py = e.clientY;
     d.moved = true;
     const now = performance.now();
-    // sürətli hərəkət zamanı lift animasiyası dərhal bitir
-    if (now - d.t0 < 120) {
-      d.sx = d.x;
-      d.sy = d.y;
-      d.t0 = now - 60;
-    }
-    this._dragPos(now);
+    this.perf.touch(now - e.timeStamp);
+    const pv = this.preview;
     this._computePreview();
-    this.kick();
+    // lövhə yalnız hədəf xana dəyişəndə yenidən çəkilir
+    if (this.preview !== pv) this.kick();
+    else this._loop();
+    this._dragFrame(now);
   }
 
   _computePreview() {
@@ -615,22 +643,8 @@ export class Game {
     const cy = d.py - d.lift;
     const fx = (cx - (sh.w * cell) / 2 - L.boardX) / cell;
     const fy = (cy - (sh.h * cell) / 2 - L.boardY) / cell;
-    let best = null;
-    let bestD = 0.72 * 0.72 + 0.72 * 0.72;
-    const rx = Math.round(fx);
-    const ry = Math.round(fy);
-    for (let oy = -1; oy <= 1; oy++) {
-      for (let ox = -1; ox <= 1; ox++) {
-        const gx = rx + ox;
-        const gy = ry + oy;
-        const dd = (gx - fx) * (gx - fx) + (gy - fy) * (gy - fy);
-        if (dd >= bestD) continue;
-        if (!this.board.canPlace(sh, gx, gy)) continue;
-        best = { x: gx, y: gy };
-        bestD = dd;
-      }
-    }
     const prev = this.preview;
+    const best = nearestFit(this.board.rows, sh, fx, fy, prev);
     if (!best) {
       this.preview = null;
       return;
@@ -639,8 +653,10 @@ export class Game {
     const lines = this.board.previewLines(sh, best.x, best.y, this._pvRows, this._pvCols);
     const pv = { x: best.x, y: best.y, valid: true, shape: sh, color: p.color, rows: this._pvRows.slice(), cols: this._pvCols.slice(), lines };
     if (lines > 0 && (!prev || !prev.lines)) {
-      audio.tick();
-      haptics.select();
+      afterFrame(() => {
+        audio.tick();
+        haptics.select();
+      });
     }
     this.preview = pv;
   }
@@ -655,7 +671,14 @@ export class Game {
     }
     const d = this.drag;
     if (!d || d.pid !== e.pointerId) return;
+    // Fiqur barmağın buraxıldığı nöqtəyə görə düşür (son hərəkət hadisəsinə görə yox)
+    if (!cancelled && (e.clientX !== d.px || e.clientY !== d.py)) {
+      d.px = e.clientX;
+      d.py = e.clientY;
+      this._computePreview();
+    }
     const pv = this.preview;
+    const at = this._dragPos(performance.now());
     this.drag = null;
     this.preview = null;
     const now = performance.now();
@@ -665,8 +688,7 @@ export class Game {
       // geri səbətə
       const L = this.L;
       const p = this.tray[d.slot];
-      const s = L.trayCell + (L.cell - L.trayCell) * ease.outCubic(Math.min(1, (now - d.t0) / 110));
-      this.fx.trayReturn[d.slot] = { t0: now, dur: 200, x0: d.x - (p.shape.w * s) / 2, y0: d.y - (p.shape.h * s) / 2, s0: s };
+      this.fx.trayReturn[d.slot] = { t0: now, dur: 200, x0: at.x - (p.shape.w * at.s) / 2, y0: at.y - (p.shape.h * at.s) / 2, s0: at.s };
       if (d.moved && (L.landscape ? d.px < L.trayX : d.py < L.trayY)) {
         audio.invalid();
         haptics.light();
@@ -716,8 +738,11 @@ export class Game {
     this.moves++;
     progress.stat('moves', 1);
 
-    audio.place(p.shape.size);
-    haptics.medium();
+    // səs və titrəşim fiqur lövhədə görünən kadrdan dərhal sonra (sintez zəif telefonda kadrı uzadırdı)
+    afterFrame(() => {
+      audio.place(p.shape.size);
+      haptics.medium();
+    });
 
     if (this.tutorial) {
       this.tutorial = false;
@@ -765,8 +790,10 @@ export class Game {
         this._text(t('perfect'), L.W / 2, midY, Math.round(L.cell * 0.95), '#ffffff', '#3df2ff', { delay: 200, dur: 1700, rise: 30 });
         this._confetti(110);
         for (let i = 0; i < 64; i += 3) this._burstCell(i, 1 + (i % 7), 0.6);
-        audio.perfect();
-        haptics.success();
+        afterFrame(() => {
+          audio.perfect();
+          haptics.success();
+        });
         this._shake(10, 500);
         progress.stat('perfect', 1);
         progress.missionEvent('perfect', 1);
@@ -776,13 +803,19 @@ export class Game {
       }
       if (this.combo >= 2) {
         this._text(t('combo') + ' x' + this.combo, L.W / 2, midY + L.cell * (res.lines >= 2 || res.perfect ? 1.05 : 0), Math.round(L.cell * 0.55), '#ffffff', '#ff5fd2', { delay: 260, dur: 1200, rise: 24 });
-        audio.combo(this.combo);
-        haptics.combo(this.combo);
+        const n = this.combo;
+        afterFrame(() => {
+          audio.combo(n);
+          haptics.combo(n);
+        });
       }
       if (res.lines >= 3) this._shake(3 + res.lines * 1.5, 300 + res.lines * 40);
 
-      audio.clear(res.lines, this.combo);
-      haptics.clear(res.lines);
+      const cmb = this.combo;
+      afterFrame(() => {
+        audio.clear(res.lines, cmb);
+        haptics.clear(res.lines);
+      });
       setTimeout(() => this.ui.bump(), 160);
 
       progress.stat('lines', res.lines);

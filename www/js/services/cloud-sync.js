@@ -11,6 +11,7 @@
 import { loadFirebase } from './firebase.js';
 import { auth, AuthError } from './auth.js';
 import { progress } from '../progress.js';
+import { whenIdle } from '../perf.js';
 import { parseCloudDoc, aggregate, hasMeaningfulProgress, summary } from '../sync-merge.js';
 import { defaultNameFrom } from '../names.js';
 import { describeAuthError } from '../auth-errors.js';
@@ -118,7 +119,7 @@ class CloudSync {
   schedule(delay = PUSH_DELAY) {
     if (!this.active) return;
     clearTimeout(this._pushT);
-    this._pushT = setTimeout(() => this.flush(), delay);
+    this._pushT = setTimeout(() => whenIdle(() => this.flush()), delay);
   }
 
   // Bu cihazın replikasını buluda yaz

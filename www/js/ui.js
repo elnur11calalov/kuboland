@@ -15,7 +15,7 @@ import { leaderboard } from './services/leaderboard.js';
 import { storage } from './storage.js';
 import { renderCard, shareText, shareContent, loadChallenge, clearChallenge, STANDING_MIN, DAILY_SHOT_KEY } from './share.js';
 
-import { $, el, tap, esc } from './dom.js';
+import { $, el, tap, esc, replay } from './dom.js';
 import { dailyKey } from './generator.js';
 import { achievements } from './services/achievements.js';
 
@@ -97,6 +97,7 @@ export class UI {
     });
     this.updateCoins();
     this.updateBoosters();
+    this._wakeScreen(this.screen);
     this.renderHome();
     // Ekran ölçüsü dəyişəndə (fırlatma, klaviatura, pəncərə) menyunu yenidən sığdır
     // Gündəlik çağırışın geri sayımı və gün dəyişməsi (UTC gecə yarısı) ana menyuda görünsün
@@ -205,14 +206,12 @@ export class UI {
 
   // ─── HUD ───
   updateScore(v) {
-    this.hud.score.textContent = fmt(v);
+    const s = fmt(v);
+    if (this.hud.score.textContent !== s) this.hud.score.textContent = s;
   }
 
   bump() {
-    const s = this.hud.score;
-    s.classList.remove('bump');
-    void s.offsetWidth;
-    s.classList.add('bump');
+    replay(this.hud.score, 'bump');
   }
 
   updateBest(v) {
@@ -235,11 +234,19 @@ export class UI {
       this.hud.comboDots.innerHTML = dots;
       c.classList.add('show');
       c.style.setProperty('--heat', Math.min(1, (combo - 2) / 8).toFixed(2));
-      document.documentElement.style.setProperty('--heat', Math.min(1, (combo - 1) / 10).toFixed(2));
+      this._heat(Math.min(1, (combo - 1) / 10));
     } else {
       c.classList.remove('show');
-      document.documentElement.style.setProperty('--heat', '0');
+      this._heat(0);
     }
+  }
+
+  // Seriya istiliyi yalnız öz qatında dəyişir: kök elementə yazılanda bütün səhifənin üslubu yenidən hesablanırdı
+  _heat(v) {
+    const s = v.toFixed(2);
+    if (this._heatV === s) return;
+    this._heatV = s;
+    $('.heat').style.setProperty('--heat', s);
   }
 
   updateBoosters() {
@@ -830,6 +837,7 @@ export class UI {
     if (this.screen !== name) analytics.track('screen_view', { firebase_screen: name, firebase_screen_class: name });
     this.screen = name;
     const app = $('#app');
+    this._wakeScreen(name);
     app.dataset.screen = name;
     if (name === 'home') {
       this.renderHome();
@@ -837,6 +845,48 @@ export class UI {
     }
     if (name === 'journey') this.renderJourney();
     $('#hud').classList.remove('record');
+  }
+
+  // Görünməyən ekran (menyu, xəritə) keçiddən sonra tam söndürülür. Əvvəl yalnız şəffaf olurdu:
+  // loqonun rəng axını və düymələrin animasiyası oyunun arxasında hər kadr işləyib telefonu yükləyirdi.
+  // Oyunda fonun böyük işıqları da yerində donur və fonla bir qata yığılır (GPU-ya 4-5 dəfə az iş).
+  _wakeScreen(name) {
+    for (const id of ['home', 'journey']) {
+      const s = document.getElementById(id);
+      if (id === name && s.classList.contains('off')) {
+        s.classList.remove('off');
+        void s.offsetWidth; // görünmə keçidi işləsin
+      }
+    }
+    if (name !== 'game') this._stillBg(false);
+    clearTimeout(this._sleepT);
+    this._sleepT = setTimeout(() => {
+      for (const id of ['home', 'journey']) document.getElementById(id).classList.toggle('off', id !== this.screen);
+      if (this.screen === 'game') this._stillBg(true);
+    }, 450);
+  }
+
+  _stillBg(on) {
+    if (!!this._bgAt === on) return;
+    const orbs = [...document.querySelectorAll('#bg .orb')];
+    if (on) {
+      this._bgAt = orbs.map((o) => {
+        const a = o.getAnimations ? o.getAnimations()[0] : null;
+        const at = a ? a.currentTime : 0;
+        o.style.transform = getComputedStyle(o).transform;
+        return at;
+      });
+      $('#bg').classList.add('still');
+    } else {
+      const at = this._bgAt;
+      this._bgAt = null;
+      $('#bg').classList.remove('still');
+      orbs.forEach((o, i) => {
+        o.style.transform = '';
+        const a = o.getAnimations ? o.getAnimations()[0] : null;
+        if (a && at[i]) a.currentTime = at[i]; // işıqlar qaldığı yerdən davam edir
+      });
+    }
   }
 
   // ─── Modal sistemi ───
@@ -1662,6 +1712,17 @@ export class UI {
       body.appendChild(this._toggleRow('music', t('music'), 'music'));
       body.appendChild(this._toggleRow('vibrate', t('vibration'), 'vibration'));
       body.appendChild(this._toggleRow('motion', t('reducedMotion'), 'reducedMotion'));
+      const gfx = progress.settings.gfx || 'auto';
+      const gfxRow = el(`<div class="lang-row"><span class="tr-ic">${ICON.speed}</span><span class="tr-lbl">${t('set_gfx')}</span>
+        <div class="seg">${['auto', 'high', 'fast'].map((m) => `<button type="button" data-g="${m}" class="${m === gfx ? 'on' : ''}">${t('gfx_' + m)}</button>`).join('')}</div></div>`);
+      gfxRow.querySelectorAll('button').forEach((b) =>
+        tap(b, () => {
+          this.handlers.setting('gfx', b.dataset.g);
+          for (const x of gfxRow.querySelectorAll('button')) x.classList.toggle('on', x === b);
+        })
+      );
+      body.appendChild(gfxRow);
+      body.appendChild(el(`<p class="set-hint">${t('set_gfxHint')}</p>`));
       body.appendChild(this._toggleRow('stats', t('set_analytics'), 'analytics'));
       body.appendChild(el(`<p class="set-hint">${t('set_analyticsHint')}</p>`));
       // Gündəlik xatırlatma (yalnız tətbiqdə): açar + saat
@@ -1707,6 +1768,8 @@ export class UI {
       // Versiya · platforma (veb / tətbiq) · yığma nömrəsi — telefonda hansı versiyanın açıq olduğunu görmək üçün
       const ver = el(`<p class="version">KUBOLAND · ${t('version')} ${VERSION} · ${isNativeApp() ? t('platApp') : t('platWeb')}<span class="v-build"></span></p>`);
       body.appendChild(ver);
+      // Versiyaya toxunanda son oyunun sürət ölçüləri açılır (problem bildirmək üçün kopyalanır)
+      ver.addEventListener('click', () => this._perfReport(ver), { once: true });
       buildId().then((b) => {
         if (b && ver.isConnected) $('.v-build', ver).textContent = ' · ' + b;
       });
@@ -1717,6 +1780,31 @@ export class UI {
       this.retitle(wrap, t('settings'));
       fill();
     };
+  }
+
+  _perfReport(ver) {
+    const r = this.game.perf.report();
+    const nav = navigator;
+    const wv = (nav.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
+    const dev = (nav.userAgent.match(/Android[^;)]*(?:;[^;)]*)?/) || [nav.platform])[0];
+    const text = [
+      `KUBOLAND ${VERSION} · ${dev} · WebView ${wv}`,
+      `FPS ${r.fps} · p95 ${r.p95} ms · >30 ms ${r.late}% (${r.n})`,
+      `touch ${r.touch} / ${r.touch95} ms`,
+      `tier ${r.tier} (${r.mode}) · ${innerWidth}×${innerHeight} @${(+devicePixelRatio).toFixed(2)} · ${nav.deviceMemory || '?'} GB · ${nav.hardwareConcurrency || '?'} CPU`,
+    ].join('\n');
+    const box = el(`<div class="perf-rep"><pre></pre><button type="button" class="btn ghost"><span>${t('dg_copy')}</span></button></div>`);
+    $('pre', box).textContent = text;
+    tap($('button', box), async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.toast(t('dg_copied'), 'check');
+      } catch {
+        getSelection().selectAllChildren($('pre', box));
+      }
+    });
+    ver.after(box);
+    box.scrollIntoView({ block: 'nearest' });
   }
 
   retitle(wrap, title) {
