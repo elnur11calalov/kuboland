@@ -46,7 +46,9 @@ function emit(evt) {
 // Reklamsız adapter (veb versiya): reklam düymələri görünmür. Mobil tətbiqdə main.js
 // services/ads.js-dəki AdMob adapterini qoşur (eyni interfeys).
 const noAds = {
-  init: async () => {},
+  init: () => {},
+  prepare: () => {},
+  status: () => '',
   onChange: () => () => {},
   isAvailable: () => false,
   isLoaded: () => false,

@@ -1,7 +1,7 @@
 // Reklam qaydaları: tam ekran reklamın tezliyi, mükafatlı reklamın gündəlik limiti, test ID-ləri
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldShowInterstitial, underDailyLimit } from '../www/js/services/ads.js';
+import { shouldShowInterstitial, shouldPrepareInterstitial, underDailyLimit, createAdMobAdapter } from '../www/js/services/ads.js';
 import { ADS } from '../www/js/ads-config.js';
 import { rewards } from '../www/js/services/rewards.js';
 
@@ -33,4 +33,67 @@ test('reklam ID-ləri düzgün formatdadır; vebdə reklam yoxdur', () => {
 test('Google-un TEST ID-ləri işlənirsə testing rejimi açıqdır (real reklama klik riski olmasın)', () => {
   const usesTest = Object.values(ADS.android).concat(Object.values(ADS.ios)).some((id) => id.startsWith('ca-app-pub-3940256099942544/'));
   if (usesTest) assert.equal(ADS.testing, true);
+});
+
+test('tam ekran reklam yalnız bu oyundan sonra göstəriləcəksə yüklənir', () => {
+  assert.equal(shouldPrepareInterstitial({ games: 5, sinceLast: 1 }, T, cfg), false, 'növbəti oyunda da göstərilməyəcək');
+  assert.equal(shouldPrepareInterstitial({ games: 5, sinceLast: 2 }, T, cfg), true);
+  assert.equal(shouldPrepareInterstitial({ games: 5, sinceLast: 2, lastAt: T - 60_000 }, T, cfg), false);
+});
+
+test('oyun gedərkən reklam işi getmir: nə SDK, nə yükləmə, nə təkrar cəhd', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T });
+  t.after(() => mock.timers.reset());
+  const calls = [];
+  let fail = false;
+  let playing = true;
+  const plugin = {
+    addListener() {},
+    initialize: async () => calls.push('init'),
+    requestConsentInfo: async () => ({ canRequestAds: true }),
+    prepareRewardVideoAd: async () => {
+      calls.push('reward');
+      if (fail) throw new Error('no fill');
+    },
+    prepareInterstitial: async () => calls.push('inter'),
+    showRewardVideoAd: async () => {
+      throw new Error('bağlandı');
+    },
+  };
+  const tick = async (ms) => {
+    mock.timers.tick(ms);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const ads = createAdMobAdapter({ Plugins: { AdMob: plugin }, getPlatform: () => 'android' }, { isPlaying: () => playing });
+  ads.init();
+  for (let i = 0; i < 30; i++) await tick(2000);
+  assert.deepEqual(calls, [], 'bir dəqiqəlik oyunda heç nə');
+  playing = false; // menyu
+  await tick(2000);
+  assert.deepEqual(calls, ['init'], 'menyuda yalnız SDK');
+  assert.equal(ads.isAvailable('revive'), true, 'düymə görünür');
+  ads.prepare({ ended: true }); // oyun bitdi
+  await tick(0);
+  assert.deepEqual(calls, ['init', 'reward'], 'yeni oyunçuya tam ekran reklam yüklənmir');
+  assert.equal(ads.isLoaded(), true);
+  ads.prepare();
+  await tick(0);
+  assert.equal(calls.length, 2, 'hazır reklam təkrar yüklənmir');
+  // oyunçu reklamı işlətdi və oyuna qayıtdı
+  playing = true;
+  await ads.show('revive');
+  for (let i = 0; i < 10; i++) await tick(2000);
+  assert.equal(calls.length, 2, 'oyun vaxtı yenidən yüklənmir');
+  // internet yoxdur: təkrar cəhd də oyunun bitməsini gözləyir
+  playing = false;
+  fail = true;
+  ads.prepare();
+  await tick(0);
+  assert.equal(calls.length, 3);
+  playing = true;
+  for (let i = 0; i < 60; i++) await tick(2000);
+  assert.equal(calls.length, 3);
+  playing = false;
+  await tick(2000);
+  assert.equal(calls.length, 4);
 });

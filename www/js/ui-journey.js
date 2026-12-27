@@ -360,6 +360,7 @@ const methods = {
 
   // ─── Qələbə ───
   showAdvWin({ level, stars, prev, score, coins }) {
+    this._calmForAds();
     const n = level.n;
     const worldDone = n % LEVELS_PER_WORLD === 0 && !progress.advWorldClaimed(WORLDS[worldIndex(n) % WORLDS.length].id);
     const body = el(`<div class="aw">
@@ -383,6 +384,7 @@ const methods = {
   // ─── Məğlubiyyət ───
   showAdvFail({ reason, level }) {
     if (this.hasModal()) return;
+    this._calmForAds();
     const g = this.game;
     const gs = goalState(level, g.advC);
     const price = g.advRescuePrice();

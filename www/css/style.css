@@ -174,14 +174,31 @@ svg {
   display: none;
 }
 
+/* Yumşaq işıltı hər xal dəyişəndə yenidən hesablanır — zəif telefonda yalnız düz kölgə qalır */
+[data-perf='0'] .score,
+[data-perf='1'] .score {
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
+}
+
 /* ─── Kətan ─── */
 #game {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
   z-index: 1;
   touch-action: none;
   transition: opacity 0.35s;
+}
+/* Səhnənin qatları (layers.js): lövhə, səbət, effektlər, uçan yazılar */
+#game .ly,
+#game .ft {
+  position: absolute;
+  pointer-events: none;
+}
+#game .ft {
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  will-change: transform, opacity;
 }
 
 /* Barmaqla aparılan fiqur (drag-layer.js) — yalnız transform dəyişir */

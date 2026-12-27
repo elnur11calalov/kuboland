@@ -102,6 +102,14 @@ const RECIPES = {
 
 export const EFFECT_IDS = Object.keys(RECIPES);
 
+// Effektin istifadə etdiyi hissəcik növləri (şəkilləri qabaqcadan hazırlamaq üçün)
+export function particleTypes(effect) {
+  const seen = new Set([P_SPARK, P_CONFETTI]);
+  const probe = { spawn: (type) => seen.add(type) };
+  for (let i = 0; i < 12; i++) (RECIPES[effect] || RECIPES.classic)(probe, 0, 0, 1, 1, 2, 1);
+  return [...seen];
+}
+
 // Kiçik önizləmələr üçün sürət/cazibə miqyası (oyunda k = 1): təkrar istifadə olunan obyekt — zibil yaratmır
 const scaled = {
   P: null,

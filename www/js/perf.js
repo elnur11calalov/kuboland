@@ -2,16 +2,17 @@
 //  • 3 pillə: 2 — tam, 1 — orta, 0 — yüngül. Kadrlar gecikirsə, pillə bir-bir aşağı düşür
 //    (uzun oyunda telefon qızıb yavaşlayanda da işləyir). Eyni oyunda geri qalxmır — görünüş "titrəməsin".
 //  • Nəticə yadda qalır: növbəti açılışda oyun dərhal düzgün pillədən başlayır, bir gün sonra bir pillə yuxarı yoxlanır.
-//  • Barmaq fiqur apararkən ağır iş (yaddaşa yazma, uğur yoxlaması, bulud) gözləyir — whenIdle().
+//  • Barmaq fiqur apararkən və ya effekt gedərkən ağır iş (yaddaşa yazma, uğur yoxlaması, bulud) gözləyir — whenIdle().
 import { storage } from './storage.js';
 
 const KEY = 'kuboland.perf.v1';
 const DAY = 864e5;
 
 export const TIERS = [
-  { dpr: 1.5, quality: 0.5, particles: 120 },
-  { dpr: 1.75, quality: 0.5, particles: 260 },
-  { dpr: 2, quality: 1, particles: 800 },
+  // fxDpr — effekt qatının dəqiqliyi: parıltı və hissəciklər yumşaqdır, aşağı dəqiqlik görünmür, GPU işi isə xeyli azdır
+  { dpr: 1.75, fxDpr: 1, quality: 0.5, particles: 120, life: 0.7 },
+  { dpr: 2, fxDpr: 1.25, quality: 0.5, particles: 260, life: 0.85 },
+  { dpr: 2, fxDpr: 1.5, quality: 1, particles: 800, life: 1 },
 ];
 const TOP = TIERS.length - 1;
 
@@ -56,6 +57,8 @@ export class Governor {
     // sazlama göstəricisi üçün son ölçülər
     this.logF = [];
     this.logT = [];
+    this.worst = []; // ən uzun kadrlar və onlardan əvvəl nə baş verdiyi
+    this.last = null;
     this.want = null; // gözləyən keçid (barmaq fiqur aparmırkən tətbiq olunur)
   }
 
@@ -85,6 +88,7 @@ export class Governor {
 
   // Ardıcıl iki kadr arasındakı vaxt (ms). Fasilədən sonrakı ilk kadr verilmir.
   frame(ms) {
+    if (ms > LATE && ms < 5000) this._note(ms);
     if (!(ms > 0) || ms > 400) return;
     this.logF.push(ms);
     if (this.logF.length > 600) this.logF.shift();
@@ -95,6 +99,20 @@ export class Governor {
     this.frames.push(ms);
     this.sum += Math.min(CAP, ms);
     if (this.frames.length >= WINDOW || (this.sum > WINDOW_MS && this.frames.length >= 12)) this._judge();
+  }
+
+  // Oyunda hadisə baş verdi (qoyma, partlayış, yeni fiqurlar…): uzun kadrın səbəbi hesabatda görünsün
+  mark(what) {
+    this.last = { what, at: performance.now() };
+  }
+
+  _note(ms) {
+    const w = this.worst;
+    if (w.length >= 6 && ms <= w[w.length - 1].ms) return;
+    const after = this.last ? performance.now() - ms - this.last.at : Infinity;
+    w.push({ ms: Math.round(ms), what: after < 1500 ? `${this.last.what}+${Math.max(0, Math.round(after))}` : '-' });
+    w.sort((a, b) => b.ms - a.ms);
+    if (w.length > 6) w.pop();
   }
 
   // Toxunuşun yaşı: barmaq tərpənəndən oyun onu görənə qədər (ms)
@@ -133,7 +151,9 @@ export class Governor {
       tier: this.tier,
       mode: this.mode,
       fps: f.length ? Math.round(1000 / (f.reduce((a, b) => a + b, 0) / f.length)) : 0,
+      p50: Math.round(pct(f, 0.5)),
       p95: Math.round(pct(f, 0.95)),
+      worst: this.worst.map((w) => `${w.ms} ${w.what}`),
       late: f.length ? Math.round((100 * f.filter((x) => x > LATE).length) / f.length) : 0,
       touch: Math.round(pct(this.logT, 0.5)),
       touch95: Math.round(pct(this.logT, 0.95)),
@@ -147,15 +167,16 @@ export function createGovernor(mode) {
   return new Governor({ mode, tier: startTier(storage.get(KEY), guessTier(nav.deviceMemory, nav.hardwareConcurrency)) });
 }
 
-// ─── Sürükləmə vaxtı ağır işi gözlət ───
-let dragging = false;
-export function setDragging(v) {
-  dragging = !!v;
+// ─── Hərəkət gedərkən ağır işi gözlət ───
+// Barmaq fiqur aparır, partlayış və ya yeni fiqurlar ekrandadır — saxlama, sinxron, səs hazırlama sonraya qalır
+let moving = false;
+export function setMoving(v) {
+  moving = !!v;
 }
 export function whenIdle(fn, max = 4000) {
   const t0 = performance.now();
   const tick = () => {
-    if (dragging && performance.now() - t0 < max) setTimeout(tick, 120);
+    if (moving && performance.now() - t0 < max) setTimeout(tick, 120);
     else fn();
   };
   tick();
@@ -164,4 +185,17 @@ export function whenIdle(fn, max = 4000) {
 // Növbəti kadr çəkiləndən dərhal sonra (səs, titrəşim): əvvəl hərəkət, sonra qalanı
 export function afterFrame(fn) {
   requestAnimationFrame(() => setTimeout(fn, 0));
+}
+
+// Brauzerin boş vaxtı (kadrlar arasında); dəstək yoxdursa — qısa fasilə ilə
+export function idle(fn) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1000 });
+  else setTimeout(fn, 30);
+}
+
+// Tətbiqdə: güclü olmayan telefonda ekran sabit 60 Hz işləsin (DevicePlugin.java)
+export function steadyScreen(on) {
+  const C = typeof window !== 'undefined' ? window.Capacitor : null;
+  const D = C && C.Plugins && C.Plugins.KubolandDevice;
+  if (D && D.steady) D.steady({ on });
 }

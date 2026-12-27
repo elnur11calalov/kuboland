@@ -934,6 +934,8 @@ export class UI {
     }
     root.appendChild(wrap);
     this.modalStack.push(wrap);
+    // pəncərə açılıb bitəndən sonra: reklam düyməsi varsa, reklam indi hazırlansın
+    if (buttons.some((b) => b.icon === 'ad')) setTimeout(() => rewards.ads.prepare(), 500);
     $('#app').classList.add('modal-open');
     requestAnimationFrame(() => wrap.classList.add('open'));
     return wrap;
@@ -1111,6 +1113,7 @@ export class UI {
   }
 
   showGameOver(info) {
+    this._calmForAds();
     const { score, best, isRecord, earned, canRevive, reviveFree, toRecord, daily, dailyBonus, dailyTodayOpen, dailyKey: dKey, board, streak } = info;
     // Gündəlik oyundan sonra (tətbiqdə): "Xatırlat" — ən çox 3 dəfə, istifadəçi seçim edənə qədər
     const askRemind = daily && reminders.available && progress.settings.reminder == null && (progress.settings.reminderAsks || 0) < 3;
@@ -1338,6 +1341,11 @@ export class UI {
   }
 
   // Oyunlar arası keçid: oyun bitdi sayılır, şərtlər ödənirsə tam ekran reklam, sonra davam
+  // Oyun bitdi, oyunçu nəticəyə baxır: reklam işi üçün ən sakit an
+  _calmForAds() {
+    setTimeout(() => rewards.ads.prepare({ ended: true }), 600);
+  }
+
   betweenGames(next) {
     rewards.ads.gameFinished();
     rewards.ads.maybeInterstitial().then(next, next);
@@ -1782,16 +1790,20 @@ export class UI {
     };
   }
 
-  _perfReport(ver) {
+  async _perfReport(ver) {
     const r = this.game.perf.report();
+    const D = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.KubolandDevice;
+    const app = D ? await D.info().catch(() => null) : null;
     const nav = navigator;
     const wv = (nav.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
     const dev = (nav.userAgent.match(/Android[^;)]*(?:;[^;)]*)?/) || [nav.platform])[0];
     const text = [
-      `KUBOLAND ${VERSION} · ${dev} · WebView ${wv}`,
-      `FPS ${r.fps} · p95 ${r.p95} ms · >30 ms ${r.late}% (${r.n})`,
+      `KUBOLAND ${VERSION} · ${app ? app.model + ' · ' : ''}${dev} · ${app ? 'app ' + (app.debug ? 'debug' : 'release') : 'web'} · WebView ${wv}`,
+      `FPS ${r.fps} · p50 ${r.p50} · p95 ${r.p95} ms · >30 ms ${r.late}% (${r.n})${app ? ` · ${app.hz} Hz` : ''}`,
+      `max ${r.worst.join(' | ') || '-'}`,
       `touch ${r.touch} / ${r.touch95} ms`,
       `tier ${r.tier} (${r.mode}) · ${innerWidth}×${innerHeight} @${(+devicePixelRatio).toFixed(2)} · ${nav.deviceMemory || '?'} GB · ${nav.hardwareConcurrency || '?'} CPU`,
+      ...(app ? [`ads ${rewards.ads.status()}`] : []),
     ].join('\n');
     const box = el(`<div class="perf-rep"><pre></pre><button type="button" class="btn ghost"><span>${t('dg_copy')}</span></button></div>`);
     $('pre', box).textContent = text;

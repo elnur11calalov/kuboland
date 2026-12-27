@@ -11,18 +11,21 @@ import { progress } from './progress.js';
 import { t } from './i18n.js';
 import { rewards } from './services/rewards.js';
 import { leaderboard } from './services/leaderboard.js';
-import { burst } from './effects.js';
+import { burst, particleTypes } from './effects.js';
 import { installAdventure, ADV_SAVE_KEY } from './game-adv.js';
 import { analytics } from './services/analytics.js';
 import { reminders } from './services/reminders.js';
 import { boardSnap, DAILY_SHOT_KEY } from './share.js';
 import { nearestFit } from './board.js';
-import { TIERS, createGovernor, setDragging, afterFrame } from './perf.js';
+import { TIERS, createGovernor, setMoving, afterFrame, idle, whenIdle, steadyScreen } from './perf.js';
 import { DragLayer } from './drag-layer.js';
+import { ALL, BOARD, TRAY, FX, FloatTexts, shake } from './layers.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const DAILY_SAVE_KEY = 'kuboland.save.daily.v1';
 const DAILY_BONUS_XP = 100;
+const PULSE_GAP = 38; // ms — yanıb-sönən işarələr üçün saniyədə ~25 kadr kifayətdir
+const RETURN_MS = 200; // fiqurun səbətə qayıtması
 
 export class Game {
   constructor(canvas, ui) {
@@ -49,9 +52,12 @@ export class Game {
     this.raf = 0;
     this.last = 0;
     this.chain = false; // əvvəlki kadr da ardıcıl idi (kadr sürəti yalnız onda ölçülür)
-    this.dirty = true; // lövhə yenidən çəkilməlidir
-    this.drawnAt = 0;
-    this.heavy = false; // son kadrda böyük kətan çəkilib
+    this.need = ALL; // hansı qatlar dəyişib və yenidən çəkilməlidir (layers.js)
+    this.boardAt = 0; // lövhənin son çəkilişi
+    this.fxAt = 0; // effektlərin son addımı
+    this.heavy = false; // son kadrda effektlər çəkilib
+    this.ret = null; // səbətə qayıdan fiqur
+    this.texts = new FloatTexts(canvas);
     this.dragLayer = new DragLayer(canvas, this.renderer);
     this.perf = createGovernor(progress.settings.gfx);
     this.perf.onChange = () => this._applyTier();
@@ -61,12 +67,7 @@ export class Game {
       clearing: [],
       beams: [],
       rings: [],
-      texts: [],
       trayAppear: [0, 0, 0],
-      trayReturn: [null, null, null],
-      shakeUntil: 0,
-      shakeDur: 1,
-      shakeMag: 0,
     };
     this._pvRows = [];
     this._pvCols = [];
@@ -78,11 +79,28 @@ export class Game {
   layout(W, H, top, bottom) {
     this.renderer.resize(W, H, top, bottom);
     this.kick();
+    this._warm();
   }
 
   setTheme(theme) {
     this.renderer.setTheme(theme);
     this.kick();
+    this._warm();
+  }
+
+  // Şəkillər (bloklar, hissəciklər) boş vaxtda hazırlanır: ilk partlayışda və ilk yeni rəngdə kadr itmir
+  _warm() {
+    clearTimeout(this._warmT);
+    this._warmT = setTimeout(() => {
+      if (!this.L || !this.renderer.theme) return;
+      const jobs = this.renderer.warmup(particleTypes(this.effect));
+      const next = () => {
+        if (!jobs.length) return;
+        jobs.shift()();
+        whenIdle(() => idle(next));
+      };
+      whenIdle(() => idle(next));
+    }, 400);
   }
 
   get L() {
@@ -90,13 +108,29 @@ export class Game {
   }
 
   // ─── Render dövrü (yalnız animasiya olduqda işləyir → batareyaya qənaət) ───
-  kick() {
-    this.dirty = true;
+  // what — dəyişən qatlar (layers.js); deyilməyibsə, hamısı
+  kick(what = ALL) {
+    this.need |= what;
+    if (this.displayScore !== this.score) this._countScore();
     this._loop();
+  }
+
+  // Xal sayğacı yumşaq artır. Saniyədə ~20 addım: hər addımda brauzer yazını yenidən çəkir, hər kadr lazım deyil
+  _countScore() {
+    if (this._scoreT) return;
+    const step = () => {
+      this._scoreT = 0;
+      const diff = this.score - this.displayScore;
+      if (diff) this.displayScore = Math.abs(diff) < 4 ? this.score : this.displayScore + Math.round(diff * 0.4);
+      this.ui.updateScore(this.displayScore);
+      if (this.displayScore !== this.score) this._scoreT = setTimeout(step, 50);
+    };
+    step();
   }
 
   _loop() {
     if (this.raf) return;
+    setMoving(true);
     this.last = performance.now();
     this.chain = false;
     this.raf = requestAnimationFrame(this.frame);
@@ -107,10 +141,13 @@ export class Game {
     const p = TIERS[this.perf.tier];
     const r = this.renderer;
     r.maxDpr = p.dpr;
+    r.fxDpr = p.fxDpr;
     r.quality = p.quality;
     r.particles.limit = p.particles;
+    r.particles.span = p.life;
     document.documentElement.dataset.perf = this.perf.tier;
     audio.setLite(this.perf.tier === 0);
+    steadyScreen(this.perf.tier < 2);
     if (relayout && this.ui.relayout) this.ui.relayout();
   }
 
@@ -118,61 +155,58 @@ export class Game {
     this.raf = 0;
     const now = performance.now();
     if (this.chain) this.perf.frame(now - this.last);
-    else this.drawnAt = this.last; // fasilədən sonra: effektlərin vaxtı buradan sayılır
+    else this.fxAt = this.last; // fasilədən sonra: effektlərin vaxtı buradan sayılır
     this.last = now;
     try {
       this._dragFrame(now);
-      // Fiqur barmaqla gedəndə lövhə dəyişmirsə, yenidən çəkilmir: yalnız fiqurun öz qatı tərpənir.
-      // Partlayacaq xəttin yanıb-sönməsi üçün saniyədə ~25 kadr kifayətdir.
+      let what = this.need | this._moving(now);
       // Telefon çatdırmırsa, əvvəlki partlayışın effektləri barmaq fiqur apararkən ən çoxu iki kadrdan bir çəkilir:
       // aradakı yüngül kadrlar fiqurundur.
-      const gap = now - this.drawnAt;
-      const pulse = this.drag && this.preview && this.preview.lines > 0 && gap > 38;
-      const share = !!this.drag && this.perf.strained && (this.heavy || gap < 30);
-      this.heavy = this.dirty || pulse || (!share && this.isAnimating(now));
+      const gap = now - this.fxAt;
+      if (what & FX && this.drag && this.perf.strained && (this.heavy || gap < 30)) what &= ~FX;
+      this.heavy = !!(what & FX);
+      this.need &= ~what;
       if (this.heavy) {
-        this.dirty = false;
-        this.drawnAt = now;
-        this.update(Math.min(0.05, Math.max(0, gap / 1000)), now);
-        this.renderer.draw(this, now);
+        this.fxAt = now;
+        this._stepFx(Math.min(0.05, Math.max(0, gap / 1000)), now);
       }
+      if (what & BOARD) this.boardAt = now;
+      if (what) this.renderer.draw(this, now, what);
     } catch (err) {
-      // Heç bir xəta oyunu dondurmamalıdır
+      // Heç bir xəta oyunu dondurmamalıdır (hər qat çəkilişə təmiz vəziyyətlə başlayır)
       console.error(err);
-      this.renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      this.renderer.ctx.globalAlpha = 1;
-      this.renderer.ctx.globalCompositeOperation = 'source-over';
     }
     // Yavaşlama görünübsə, pillə fiqur əldə olmayanda dəyişir
     if (!this.drag) this.perf.apply();
-    this.chain = !!this.drag || this.isAnimating(now);
+    this.chain = !!this.drag || !!this.ret || !!this.need || this._waiting(now);
     if (this.chain) this.raf = requestAnimationFrame(this.frame);
+    else setMoving(false);
   }
 
-  isAnimating(now) {
+  // Bu kadrda hansı qatlarda hərəkət var
+  _moving(now) {
     const fx = this.fx;
-    if (this.bombMode) return true;
-    if (this.renderer.particles.count) return true;
-    if (fx.clearing.length || fx.beams.length || fx.rings.length || fx.texts.length) return true;
-    if (fx.trayAppear[0] || fx.trayAppear[1] || fx.trayAppear[2]) return true;
-    if (fx.trayReturn[0] || fx.trayReturn[1] || fx.trayReturn[2]) return true;
-    if (fx.shakeUntil > now) return true;
-    if (Math.floor(this.displayScore) !== this.score) return true;
-    if (this.overStart && now - this.overStart < 1500) return true;
-    for (let i = 0; i < 64; i++) if (fx.pop[i]) return true;
-    return false;
+    let what = 0;
+    if (fx.clearing.length || fx.beams.length || fx.rings.length || this.renderer.particles.count) what |= FX;
+    if (fx.trayAppear[0] || fx.trayAppear[1] || fx.trayAppear[2]) what |= TRAY;
+    // oyun sonunda lövhə dalğa ilə bozarır (0,5 san)
+    if (this.overStart && now - this.overStart < 700) what |= BOARD;
+    else if (this._pulsing() && now - this.boardAt > PULSE_GAP) what |= BOARD;
+    else for (let i = 0; i < 64; i++) if (fx.pop[i]) return what | BOARD;
+    return what;
   }
 
-  update(dt, now) {
+  // Partlayacaq xəttin və ya bomba hədəfinin yanıb-sönməsi
+  _pulsing() {
+    return (this.drag && this.preview && this.preview.lines > 0) || (this.bombMode && this.bombTarget);
+  }
+
+  _waiting(now) {
+    return !!this._pulsing() || !!this._moving(now);
+  }
+
+  _stepFx(dt, now) {
     const fx = this.fx;
-    // Xal sayğacı (yumşaq artım)
-    if (this.displayScore !== this.score) {
-      const diff = this.score - this.displayScore;
-      const step = Math.max(1, Math.abs(diff) * Math.min(1, dt * 9));
-      if (Math.abs(diff) <= step) this.displayScore = this.score;
-      else this.displayScore += Math.sign(diff) * step;
-      this.ui.updateScore(Math.floor(this.displayScore));
-    }
     // Təmizlənən hüceyrələr üçün hissəciklər
     const L = this.L;
     let w = 0;
@@ -187,7 +221,6 @@ export class Game {
     fx.clearing.length = w;
     this._compact(fx.beams, now);
     this._compact(fx.rings, now);
-    this._compact(fx.texts, now);
     this.renderer.particles.update(dt, L ? L.H - 8 : 9999);
   }
 
@@ -230,18 +263,13 @@ export class Game {
   }
 
   _text(text, x, y, size, c1, c2, opts = {}) {
-    const sp = this.renderer.makeText(text, size, c1, c2);
-    const now = performance.now();
-    this.fx.texts.push({ sp, x, y, t0: now + (opts.delay || 0), dur: opts.dur || 1100, scale: 1, rise: opts.rise ?? 50 });
-    this.kick();
+    // yazılar onsuz da bir az gec çıxır: hazırlanması fiqurun düşdüyü kadrı uzatmasın
+    const id = this.gameId;
+    afterFrame(() => id === this.gameId && this.texts.show(this.renderer.makeText(text, size, c1, c2), x, y, opts));
   }
 
   _shake(mag, dur) {
-    if (this.renderer.reducedMotion) return;
-    const now = performance.now();
-    this.fx.shakeUntil = now + dur;
-    this.fx.shakeDur = dur;
-    this.fx.shakeMag = mag;
+    if (!this.renderer.reducedMotion) shake(this.canvas, mag, dur);
   }
 
   // ─── Oyun axını ───
@@ -454,11 +482,10 @@ export class Game {
     fx.clearing.length = 0;
     fx.beams.length = 0;
     fx.rings.length = 0;
-    fx.texts.length = 0;
     fx.trayAppear = [0, 0, 0];
-    fx.trayReturn = [null, null, null];
-    fx.shakeUntil = 0;
+    this.texts.clear();
     this.renderer.particles.clear();
+    this.ret = null;
     this.drag = null;
     this.preview = null;
     this.bombMode = false;
@@ -478,10 +505,11 @@ export class Game {
         : this.mode === 'adv'
           ? this._advRefill(easy)
           : this.gen.generate(this.board.rows, { score: this.score, movesSinceClear: this.since, combo: this.combo }, easy);
+    this.perf.mark(this.perf.last && performance.now() - this.perf.last.at < 50 ? this.perf.last.what + '+new' : 'new');
     this.tray = set.map((p) => ({ shape: p.shape, color: p.color, used: false, fits: true, ...(p.gem !== undefined ? { gem: p.gem } : {}) }));
     const now = performance.now() + (initial ? 120 : 60);
+    this.ret = null;
     this.fx.trayAppear = [now, now + 70, now + 140];
-    this.fx.trayReturn = [null, null, null];
     this._updateFits();
     this.kick();
   }
@@ -578,9 +606,9 @@ export class Game {
     };
     // Fiqur yenicə gəlirsə belə, dərhal götürülür
     this.fx.trayAppear[slot] = 0;
-    this.fx.trayReturn[slot] = null;
-    setDragging(true);
-    this.kick();
+    this.ret = null;
+    this.perf.mark('pick');
+    this.kick(TRAY);
     afterFrame(() => {
       audio.pick();
       haptics.light();
@@ -599,12 +627,27 @@ export class Game {
 
   _dragFrame(now) {
     if (!this.drag) {
-      setDragging(false);
-      this.dragLayer.hide();
+      this._returnFrame(now);
       return;
     }
     const q = this._dragPos(now);
     this.dragLayer.show(this.tray[this.drag.slot], q.x, q.y, q.s);
+  }
+
+  // Buraxılan fiqur öz qatında səbətə qayıdır
+  _returnFrame(now) {
+    const r = this.ret;
+    const k = r ? (now - r.t0) / RETURN_MS : 1;
+    if (k >= 1) {
+      if (r) this.need |= TRAY;
+      this.ret = null;
+      this.dragLayer.hide();
+      return;
+    }
+    const e = ease.outCubic(k);
+    const L = this.L;
+    const sl = L.slots[r.slot];
+    this.dragLayer.show(this.tray[r.slot], r.x + (sl.cx - r.x) * e, r.y + (sl.cy - r.y) * e, r.s + (L.trayCell - r.s) * e);
   }
 
   _move(e) {
@@ -613,6 +656,7 @@ export class Game {
       if (bc && (!this.bombTarget || bc.x !== this.bombTarget.x || bc.y !== this.bombTarget.y)) {
         this.bombTarget = bc;
         haptics.select();
+        this.kick(BOARD);
       }
       return;
     }
@@ -627,7 +671,7 @@ export class Game {
     const pv = this.preview;
     this._computePreview();
     // lövhə yalnız hədəf xana dəyişəndə yenidən çəkilir
-    if (this.preview !== pv) this.kick();
+    if (this.preview !== pv) this.kick(BOARD);
     else this._loop();
     this._dragFrame(now);
   }
@@ -667,6 +711,7 @@ export class Game {
       const bc = cancelled ? null : this._boardCell(e.clientX, e.clientY);
       if (bc) this._detonate(bc.x, bc.y);
       else this.bombTarget = null;
+      this.kick(BOARD);
       return;
     }
     const d = this.drag;
@@ -687,8 +732,7 @@ export class Game {
     } else {
       // geri səbətə
       const L = this.L;
-      const p = this.tray[d.slot];
-      this.fx.trayReturn[d.slot] = { t0: now, dur: 200, x0: at.x - (p.shape.w * at.s) / 2, y0: at.y - (p.shape.h * at.s) / 2, s0: at.s };
+      this.ret = { slot: d.slot, t0: now, ...at };
       if (d.moved && (L.landscape ? d.px < L.trayX : d.py < L.trayY)) {
         audio.invalid();
         haptics.light();
@@ -722,6 +766,7 @@ export class Game {
       forcedTray: this.forcedTray || null,
     };
 
+    this.perf.mark('place');
     p.used = true;
     if (this.mode === 'adv') this._advBeforePlace(p, x, y);
     const res = this.board.place(p.shape, x, y, p.color);
@@ -752,6 +797,7 @@ export class Game {
     }
 
     if (res.lines > 0) {
+      this.perf.mark('clear' + res.lines);
       this.combo++;
       this.comboLife = COMBO_LIFE;
       this.since = 0;
@@ -1156,6 +1202,7 @@ export class Game {
     this.fx.beams.length = 0;
     this.fx.rings.length = 0;
     this.fx.pop.fill(0);
+    this.ret = null;
     const now = performance.now();
     this.fx.trayAppear = this.tray.map((p, i) => (p && !p.used ? now + i * 50 : 0));
     this._updateFits();

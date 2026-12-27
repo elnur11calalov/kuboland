@@ -1,6 +1,7 @@
 // Canvas render mühərriki — əvvəlcədən hazırlanmış (keşlənmiş) spritlarla yüksək FPS
 import { GRID } from './config.js';
 import { Particles, P_BEAD, P_SPARK, P_SHARD, P_STAR, P_CONFETTI, P_HEART, P_FLAME, P_BUBBLE, P_PETAL, P_PIXEL } from './particles.js';
+import { Layer, BOARD, TRAY, FX } from './layers.js';
 
 export const GRAY = 8;
 export const WHITE = 9;
@@ -1225,10 +1226,15 @@ export function drawBoard(ctx, x0, y0, B, cell, pad, theme, skin = 'theme') {
   (BOARD_SKINS[skin] || BOARD_SKINS.theme)(ctx, x0, y0, B, cell, pad, theme);
 }
 
+const SHADOW = 24; // lövhənin kölgəsi üçün kənar
+
 export class Renderer {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: true, desynchronized: false });
+  // root — səhnə elementi (qatlar içində yaranır). Mağazadakı önizləmə yalnız spritlərdən istifadə edir: root yoxdur
+  constructor(root = null) {
+    this.ctx = null; // hazırda çəkilən qat
+    this.lyBoard = root && new Layer(root, 'ly-board');
+    this.lyTray = root && new Layer(root, 'ly-tray');
+    this.lyFx = root && new Layer(root, 'ly-fx');
     this.dpr = 1;
     this.W = 0;
     this.H = 0;
@@ -1238,6 +1244,7 @@ export class Renderer {
     this.particles = new Particles(900);
     this.quality = 1;
     this.maxDpr = 2;
+    this.fxDpr = 1.5; // parıltı və hissəciklər yumşaqdır — aşağı dəqiqlik görünmür, GPU işi isə 2 dəfə azdır
     this.texts = new Map();
     this.reducedMotion = false;
     this._spriteFn = (type, ci) => this.particleSprite(type, ci);
@@ -1260,10 +1267,6 @@ export class Renderer {
     this.texts.clear();
     this.W = W;
     this.H = H;
-    this.canvas.width = Math.round(W * this.dpr);
-    this.canvas.height = Math.round(H * this.dpr);
-    this.canvas.style.width = W + 'px';
-    this.canvas.style.height = H + 'px';
 
     const sidePad = W < 400 ? 10 : 18;
     const availTop = top + 4;
@@ -1308,6 +1311,18 @@ export class Renderer {
     }
     L.pad = Math.max(6, Math.round(L.cell * 0.14));
     this.L = L;
+    // Qatlar: lövhə (kölgəsi ilə), səbət (fiqurun "sıçrayıb gəlməsi" üçün kənar payı ilə), effektlər (bütün ekran)
+    const clip = (ly, x0, y0, x1, y1) => {
+      const x = Math.max(0, x0);
+      const y = Math.max(0, y0);
+      ly.place(x, y, Math.min(W, x1) - x, Math.min(H, y1) - y, this.dpr);
+    };
+    const m = L.pad + SHADOW;
+    clip(this.lyBoard, L.boardX - m, L.boardY - m, L.boardX + L.B + m, L.boardY + L.B + m);
+    const e = L.trayCell;
+    clip(this.lyTray, L.trayX - e, L.trayY - e, L.trayX + L.trayW + e, L.trayY + L.trayH + e);
+    this.lyFx.place(0, 0, W, H, Math.min(this.dpr, this.fxDpr));
+    this.lyFx.show(false);
     this.cache.clear();
     this.boardImg = null;
   }
@@ -1472,7 +1487,7 @@ export class Renderer {
     if (this.boardImg) return this.boardImg;
     const { B, cell, pad } = this.L;
     const d = this.dpr;
-    const m = 24; // kölgə üçün kənar
+    const m = SHADOW;
     const size = B + pad * 2 + m * 2;
     const c = makeCanvas(size * d, size * d);
     const ctx = c.getContext('2d');
@@ -1769,21 +1784,34 @@ export class Renderer {
   }
 
   // ─── Əsas kadr ───
-  draw(g, now) {
+  // what — hansı qatlar dəyişib (BOARD | TRAY | FX)
+  draw(g, now, what) {
+    if (!this.L || !this.theme) return;
+    if (what & BOARD) {
+      this.ctx = this.lyBoard.begin();
+      this.drawBoardLayer(g, now);
+    }
+    if (what & TRAY) {
+      this.ctx = this.lyTray.begin();
+      this.drawTray(g, now);
+    }
+    if (what & FX) {
+      const fx = g.fx;
+      if (fx.clearing.length || fx.beams.length || fx.rings.length || this.particles.count) {
+        this.ctx = this.lyFx.begin();
+        this.drawClearing(fx, now, this.L.cell);
+        this.drawBeams(fx, now);
+        this.drawRings(fx, now);
+        this.particles.draw(this.ctx, this._spriteFn, this.quality);
+      } else this.lyFx.show(false);
+    }
+  }
+
+  drawBoardLayer(g, now) {
     const ctx = this.ctx;
     const L = this.L;
-    if (!L || !this.theme) return;
     const { boardX, boardY, cell, B } = L;
     const fx = g.fx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, L.W, L.H);
-
-    // Ekran silkələnməsi
-    if (fx.shakeUntil > now && !this.reducedMotion) {
-      const k = (fx.shakeUntil - now) / fx.shakeDur;
-      const m = fx.shakeMag * k * k;
-      ctx.translate((Math.random() * 2 - 1) * m, (Math.random() * 2 - 1) * m);
-    }
 
     // Taxta
     const bi = this.boardImage();
@@ -1791,8 +1819,7 @@ export class Renderer {
 
     // Seriya parıltısı (taxta kənarında)
     if (g.combo >= 2 && g.state === 'play') {
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
-      const a = Math.min(0.9, 0.25 + g.combo * 0.07) * (0.6 + 0.4 * pulse);
+      const a = Math.min(0.9, 0.25 + g.combo * 0.07) * 0.85;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = a;
@@ -1814,7 +1841,10 @@ export class Renderer {
     const adv = g.mode === 'adv' ? g.advL : null;
     for (let i = 0; i < 64; i++) {
       let ci = colors[i];
-      if (!ci) continue;
+      if (!ci) {
+        fx.pop[i] = 0; // xana artıq təmizlənib: əks halda animasiya heç vaxt bitməzdi və oyun boş yerə fasiləsiz çəkilərdi
+        continue;
+      }
       const x = i % GRID;
       const y = (i / GRID) | 0;
       const px = boardX + x * cell;
@@ -1870,24 +1900,8 @@ export class Renderer {
       }
     }
 
-    // Təmizlənən hüceyrələr
-    this.drawClearing(fx, now, cell);
-
-    // Şüalar və dalğalar
-    this.drawBeams(fx, now);
-    this.drawRings(fx, now);
-
     // Bomba hədəfi
     if (g.bombMode && g.bombTarget) this.drawBombTarget(g.bombTarget, now);
-
-    // Səbət (tray)
-    this.drawTray(g, now);
-
-    // Hissəciklər
-    this.particles.draw(ctx, this._spriteFn, this.quality);
-
-    // Uçan yazılar
-    this.drawTexts(fx, now);
   }
 
   drawClearing(fx, now, cell) {
@@ -2006,7 +2020,8 @@ export class Renderer {
     for (let i = 0; i < 3; i++) {
       const p = g.tray[i];
       if (!p || p.used) continue;
-      if (g.drag && g.drag.slot === i) continue;
+      // əldəki və ya səbətə qayıdan fiqur öz qatındadır (drag-layer.js)
+      if ((g.drag && g.drag.slot === i) || (g.ret && g.ret.slot === i)) continue;
       let scale = 1;
       const ap = g.fx.trayAppear[i];
       if (ap > 0) {
@@ -2014,22 +2029,6 @@ export class Renderer {
         if (t < 0) continue;
         if (t >= 1) g.fx.trayAppear[i] = 0;
         else scale = ease.outBack(t);
-      }
-      // Geri qayıtma animasiyası
-      const rt = g.fx.trayReturn[i];
-      if (rt) {
-        const t = (now - rt.t0) / rt.dur;
-        if (t >= 1) {
-          g.fx.trayReturn[i] = null;
-        } else {
-          const e = ease.outCubic(t);
-          const s = rt.s0 + (trayCell - rt.s0) * e;
-          const tr = this.trayPieceRect(i, p.shape, trayCell);
-          const x = rt.x0 + (tr.x - rt.x0) * e;
-          const y = rt.y0 + (tr.y - rt.y0) * e;
-          this.drawPiece(p.shape, p.color, x, y, s, 1, 1, p.gem ?? -1);
-          continue;
-        }
       }
       const alpha = p.fits === false || g.bombMode ? 0.35 : 1;
       const s = trayCell * scale;
@@ -2070,29 +2069,15 @@ export class Renderer {
     return { w, h };
   }
 
-  drawTexts(fx, now) {
-    const ctx = this.ctx;
-    for (const tx of fx.texts) {
-      const p = (now - tx.t0) / tx.dur;
-      if (p < 0 || p >= 1) continue;
-      const pin = Math.min(1, p / 0.18);
-      let sc = ease.outBack(pin) * tx.scale;
-      let a = 1;
-      let dy = 0;
-      if (p > 0.6) {
-        const q = (p - 0.6) / 0.4;
-        a = 1 - q;
-        dy = -q * tx.rise;
-        sc *= 1 + q * 0.08;
-      } else {
-        dy = -p * tx.rise * 0.25;
-      }
-      const w = tx.sp.w * sc;
-      const h = tx.sp.h * sc;
-      ctx.globalAlpha = a;
-      ctx.drawImage(tx.sp.img, tx.x - w / 2, tx.y + dy - h / 2, w, h);
-    }
-    ctx.globalAlpha = 1;
+  // Spritləri qabaqcadan hazırla: ilk partlayışda və ilk yeni rəngdə kadr itməsin.
+  // Növbəti sprit üçün addım qaytarır (hər addım qısa boş vaxtda işləyir), bitəndə null.
+  warmup(types) {
+    const jobs = [];
+    const { cell, trayCell } = this.L;
+    for (let c = 1; c <= 7; c++) jobs.push(() => this.block(c, cell), () => this.block(c, trayCell));
+    jobs.push(() => this.block(GRAY, trayCell), () => this.flash(cell), () => this.boardImage());
+    for (const tp of types) for (let c = 1; c <= 7; c++) jobs.push(() => this.particleSprite(tp, c));
+    return jobs;
   }
 }
 

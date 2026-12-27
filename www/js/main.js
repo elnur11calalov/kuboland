@@ -94,6 +94,7 @@ function applyMotion(v) {
 applyTheme(progress.theme);
 applyMotion(S.reducedMotion);
 audio.setPack(progress.sound);
+setTimeout(() => audio.prepare(), 1500);
 game.effect = progress.effect;
 game.renderer.setBoardSkin(progress.board);
 // Dəvət yoxlaması hesab dəyişəndə bir az gecikmə ilə (dinləyicidən əvvəl elan olunur — modul yüklənərkən də hadisə gələ bilər)
@@ -349,12 +350,12 @@ if (Cap && Cap.isNativePlatform && Cap.isNativePlatform()) {
   } catch {
     /* plugin yoxdur */
   }
-  // Reklam (AdMob): yalnız mobil tətbiqdə. Razılıq (UMP) və ilk reklamın yüklənməsi arxa planda.
+  // Reklam (AdMob): yalnız mobil tətbiqdə. Bütün reklam işi oyunçu oynamayanda görülür (ads.js).
   try {
-    const ads = createAdMobAdapter(Cap, { pauseAudio: () => audio.suspend(), resumeAudio: () => audio.resume() });
+    const ads = createAdMobAdapter(Cap, { pauseAudio: () => audio.suspend(), resumeAudio: () => audio.resume(), isPlaying: () => ui.screen === 'game' && game.state === 'play' && !ui.hasModal() });
     rewards.setAdsAdapter(ads);
     ads.onChange(() => ui.onAdsChange && ui.onAdsChange());
-    setTimeout(() => ads.init(), 1200);
+    ads.init();
   } catch (e) {
     console.warn('ads', e);
   }

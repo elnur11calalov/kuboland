@@ -8,6 +8,8 @@
 //     yeni oyunçuya ilk oyunlarda yox, tez-tez yox (ads-config.js).
 //   • Avropa (GDPR) üçün Google UMP razılıq pəncərəsi; razılıq yoxdursa reklam istənilmir.
 //   • Reklam gedəndə oyunun səsi dayanır.
+//   • Reklam OYUN GEDƏRKƏN YÜKLƏNMİR: yüklənən reklam ayrıca brauzer pəncərəsidir, oyunla eyni prosesdə işləyir
+//     və zəif telefonda oyunu dondurur. Yalnız oyunçu gözləyən anlarda (oyun sonu, mağaza, hədiyyə) hazırlanır.
 // ─────────────────────────────────────────────────────────────
 import { ADS } from '../ads-config.js';
 import '../storage.js'; // köhnə adlı açarlar əvvəlcə köçürülsün
@@ -33,6 +35,14 @@ export function underDailyLimit(st, placement, day = today(), limits = ADS.daily
   return used < lim;
 }
 
+// Tam ekran reklam qabaqcadan yüklənsinmi: yalnız bu oyun bitəndən sonra həqiqətən göstəriləcəksə
+export function shouldPrepareInterstitial(st, now, cfg = ADS.interstitial) {
+  return shouldShowInterstitial({ ...st, games: st.games + 1, sinceLast: st.sinceLast + 1 }, now, cfg);
+}
+
+const FRESH_MS = 50 * 60000; // yüklənmiş reklam 1 saatdan sonra keçərsiz olur
+const CALM_MS = 2500; // açılışdan sonra: menyunun ilk animasiyaları bitsin
+
 function loadState() {
   try {
     return { games: 0, sinceLast: 0, lastAt: 0, lastRewardAt: 0, day: today(), counts: {}, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') };
@@ -42,7 +52,7 @@ function loadState() {
 }
 
 // ─── AdMob adapteri ───
-// hooks: { pauseAudio(), resumeAudio() }
+// hooks: { pauseAudio(), resumeAudio(), isPlaying() }  isPlaying — oyunçu bu an oynayır (reklam işi gözləyir)
 export function createAdMobAdapter(Cap, hooks = {}) {
   const plugin = (Cap.Plugins && Cap.Plugins.AdMob) || Cap.registerPlugin('AdMob');
   const ids = Cap.getPlatform && Cap.getPlatform() === 'ios' ? ADS.ios : ADS.android;
@@ -52,7 +62,11 @@ export function createAdMobAdapter(Cap, hooks = {}) {
       localStorage.setItem(STORE_KEY, JSON.stringify(st));
     } catch {}
   };
-  const R = { ready: false, canRequest: false, privacy: false, reward: false, rewardP: null, inter: false, interP: null, busy: false, retry: 0 };
+  const R = { ready: false, canRequest: false, privacy: false, reward: 0, rewardP: null, inter: 0, interP: null, busy: false, retry: 0, initP: null, need: null, loads: 0 };
+  const playing = () => !!(hooks.isPlaying && hooks.isPlaying());
+  const fresh = (at) => at > 0 && Date.now() - at < FRESH_MS;
+  // İş oyunçu oynamayanda görülür
+  const whenCalm = (fn, ms) => setTimeout(() => (playing() ? whenCalm(fn, 2000) : fn()), ms);
   const waiters = { reward: null, inter: null };
   const changeFns = new Set();
   const changed = () => changeFns.forEach((f) => f());
@@ -64,33 +78,39 @@ export function createAdMobAdapter(Cap, hooks = {}) {
   const opts = (adId) => ({ adId, isTesting: ADS.testing, immersiveMode: true });
 
   function loadReward() {
-    if (!R.canRequest || R.reward || R.rewardP) return R.rewardP;
+    if (!R.canRequest || fresh(R.reward) || R.rewardP) return R.rewardP;
+    R.loads++;
     R.rewardP = plugin
       .prepareRewardVideoAd(opts(ids.rewarded))
       .then(() => {
-        R.reward = true;
+        R.reward = Date.now();
         R.retry = 0;
         changed();
       })
       .catch(() => {
         // şəbəkə yoxdur / reklam yoxdur — artan fasilə ilə yenidən
         R.retry = Math.min(R.retry + 1, 5);
-        setTimeout(loadReward, 15000 * 2 ** R.retry);
+        whenCalm(loadReward, 15000 * 2 ** R.retry);
       })
       .finally(() => (R.rewardP = null));
     return R.rewardP;
   }
 
   function loadInter() {
-    if (!R.canRequest || R.inter || R.interP) return;
+    if (!R.canRequest || fresh(R.inter) || R.interP) return;
+    R.loads++;
     R.interP = plugin
       .prepareInterstitial(opts(ids.interstitial))
-      .then(() => (R.inter = true))
+      .then(() => (R.inter = Date.now()))
       .catch(() => {})
       .finally(() => (R.interP = null));
   }
 
-  async function init() {
+  function init() {
+    return (R.initP ||= start());
+  }
+
+  async function start() {
     try {
       await plugin.initialize({ initializeForTesting: ADS.testing, tagForChildDirectedTreatment: false });
       let info = await plugin.requestConsentInfo({});
@@ -98,18 +118,35 @@ export function createAdMobAdapter(Cap, hooks = {}) {
       R.canRequest = info.canRequestAds !== false;
       R.privacy = info.privacyOptionsRequirementStatus === 'REQUIRED';
       R.ready = true;
-      loadReward();
-      loadInter();
+      if (R.need) prepare(R.need);
       changed();
     } catch (e) {
+      R.initP = null; // növbəti sakit anda yenidən
       console.warn('AdMob', e);
     }
+  }
+
+  // Sakit an gəldi və reklam düyməsi görünə bilər: indi yüklə.
+  // ended — oyun bitdi: oyunlararası tam ekran reklamın növbəsidirsə, o da hazırlansın.
+  function prepare({ ended = false } = {}) {
+    if (!R.ready) {
+      R.need = { ended: ended || !!(R.need && R.need.ended) };
+      init();
+      return;
+    }
+    R.need = null;
+    loadReward();
+    if (ended && shouldPrepareInterstitial(st, Date.now())) loadInter();
   }
 
   const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 
   return {
-    init,
+    // Açılışda çağırılır: razılıq və SDK ilk sakit anda (menyuda) hazırlanır
+    init: () => whenCalm(init, CALM_MS),
+    prepare,
+    // Ölçü hesabatı üçün: reklamların vəziyyəti
+    status: () => `${R.ready ? 'ready' : R.initP ? 'init' : 'wait'} · load ${R.loads}${R.rewardP || R.interP ? '…' : ''} · ${fresh(R.reward) ? 'R' : ''}${fresh(R.inter) ? 'I' : ''}`,
     onChange(fn) {
       changeFns.add(fn);
       return () => changeFns.delete(fn);
@@ -120,7 +157,7 @@ export function createAdMobAdapter(Cap, hooks = {}) {
     },
     // Reklam artıq yüklənib (düymə dərhal işləyəcək)
     isLoaded() {
-      return R.reward;
+      return fresh(R.reward);
     },
     // Mükafatlı reklam. Promise<{ rewarded: boolean, reason?: string }>
     async show(placement) {
@@ -128,12 +165,12 @@ export function createAdMobAdapter(Cap, hooks = {}) {
       if (R.busy) return { rewarded: false, reason: 'busy' };
       R.busy = true;
       try {
-        if (!R.reward) {
+        if (!fresh(R.reward)) {
           loadReward();
           await withTimeout(R.rewardP || Promise.resolve(), 8000);
-          if (!R.reward) return { rewarded: false, reason: 'not_loaded' };
+          if (!fresh(R.reward)) return { rewarded: false, reason: 'not_loaded' };
         }
-        R.reward = false;
+        R.reward = 0;
         hooks.pauseAudio && hooks.pauseAudio();
         const dismissed = new Promise((res) => (waiters.reward = res));
         let rewarded = false;
@@ -159,7 +196,8 @@ export function createAdMobAdapter(Cap, hooks = {}) {
         return rewarded ? { rewarded: true } : { rewarded: false, reason: 'cancelled' };
       } finally {
         R.busy = false;
-        setTimeout(loadReward, 500);
+        // pəncərədə ikinci reklam düyməsi də ola bilər; oyuna qayıdılıbsa — növbəti sakit ana qədər yüklənmir
+        setTimeout(() => !playing() && loadReward(), 1500);
         changed();
       }
     },
@@ -171,13 +209,10 @@ export function createAdMobAdapter(Cap, hooks = {}) {
     },
     // Oyunlar arası keçiddə çağırılır: şərtlər ödənirsə tam ekran reklam göstərir, bitəndə həll olur
     async maybeInterstitial() {
-      if (!R.ready || !R.canRequest || R.busy || !R.inter) {
-        loadInter();
-        return false;
-      }
+      if (!R.ready || !R.canRequest || R.busy || !fresh(R.inter)) return false;
       if (!shouldShowInterstitial(st, Date.now())) return false;
       R.busy = true;
-      R.inter = false;
+      R.inter = 0;
       hooks.pauseAudio && hooks.pauseAudio();
       try {
         const dismissed = new Promise((res) => (waiters.inter = res));
@@ -193,7 +228,6 @@ export function createAdMobAdapter(Cap, hooks = {}) {
         waiters.inter = null;
         hooks.resumeAudio && hooks.resumeAudio();
         R.busy = false;
-        setTimeout(loadInter, 1000);
       }
     },
     // Avropa üçün: ayarlarda "Məxfilik seçimləri" düyməsi

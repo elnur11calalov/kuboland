@@ -80,6 +80,8 @@ jobs:
           echo "KUBOLAND_VERSION_CODE=$((100 + ${{ github.run_number }}))" >> "$GITHUB_ENV"
           echo "Versiya: $VN ($((100 + ${{ github.run_number }})))"
 
+      # Telefonda yoxlamaq üçün APK Play-dəki ilə eyni növdədir (release): "debug" yığma telefonda xeyli yavaş işləyir
+      # və oyunun sürəti barədə yanlış təsəvvür yaradır. Öz açarımız yoxdursa, yalnız debug mümkündür.
       - name: APK yığ
         working-directory: android
         env:
@@ -88,16 +90,21 @@ jobs:
           KUBOLAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if [ -n "$KUBOLAND_KEYSTORE" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk ../kuboland.apk
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk ../kuboland.apk
+          fi
 
-      - name: APK-nı adlandır və SHA-1-i göstər
+      - name: APK-nın SHA-1-i və məlumatları
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk kuboland-debug.apk
           # Firebase konsoluna əlavə ediləcək barmaq izi (açıq məlumatdır, gizli deyil)
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$BT/apksigner" verify --print-certs kuboland-debug.apk | grep -E "SHA-1|SHA-256" || true
+          "$BT/apksigner" verify --print-certs kuboland.apk | grep -E "SHA-1|SHA-256" || true
           # Paket adı, versiya, SDK və icazələr — Play formalarını doldurmazdan əvvəl yoxlamaq üçün
-          "$BT/aapt2" dump badging kuboland-debug.apk | grep -E "^package|minSdk|targetSdk|sdkVersion|uses-permission|native-code" || true
+          "$BT/aapt2" dump badging kuboland.apk | grep -E "^package|debuggable|minSdk|targetSdk|sdkVersion|uses-permission|native-code" || true
 
       # Google Play üçün AAB (yalnız əsl imza açarı ilə — debug açarı ilə Play qəbul etmir)
       - name: Play üçün AAB yığ
@@ -127,7 +134,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kuboland-apk
-          path: kuboland-debug.apk
+          path: kuboland.apk
           retention-days: 30
 
       - name: Təmizlik
@@ -138,4 +145,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: kuboland-debug.apk
+          files: kuboland.apk

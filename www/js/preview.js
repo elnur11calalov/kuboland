@@ -32,7 +32,7 @@ export class EffectDemo {
     this.loop = loop;
     this.P = new Particles(500);
     // Hissəcik spritları üçün kiçik renderer (yalnız keş)
-    this.r = new Renderer(document.createElement('canvas'));
+    this.r = new Renderer();
     this.r.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.r.setTheme(theme);
     this.sprite = (type, ci) => this.r.particleSprite(type, ci);
@@ -110,7 +110,7 @@ export function drawEffectSnapshot(canvas, theme, board, effect) {
   // kartda lövhənin mərkəzi böyüdülür — hissəciklər aydın görünsün
   const L = drawScene(ctx, W, H, theme, board, { hideRow: 4, fill: 1.7 });
   const P = new Particles(400);
-  const r = new Renderer(document.createElement('canvas'));
+  const r = new Renderer();
   r.dpr = Math.min(window.devicePixelRatio || 1, 2);
   r.setTheme(theme);
   L.rowColors.forEach((c, x) => burst(effect, P, L.x0 + (x + 0.5) * L.cell, L.y0 + (L.row + 0.5) * L.cell, L.cell, c, 1, 1, L.cell / 44));

@@ -126,7 +126,6 @@ const methods = {
       k++;
       this.movesLeft--;
       this.score += MOVE_BONUS;
-      this.ui.updateScore(this.score);
       this.ui.updateAdvHud && this.ui.updateAdvHud();
       const i = Math.floor(Math.random() * 64);
       const cx = L.boardX + ((i % GRID) + 0.5) * L.cell;

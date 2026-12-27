@@ -3,6 +3,7 @@
   "appName": "Kuboland",
   "webDir": "www",
   "backgroundColor": "#130a3a",
+  "loggingBehavior": "none",
   "android": {
     "backgroundColor": "#130a3a",
     "allowMixedContent": false,

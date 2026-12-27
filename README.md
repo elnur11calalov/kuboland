@@ -52,11 +52,15 @@ Fiqurları taxtaya sürüşdür, sıraları və sütunları doldur — partlası
 ### Performans (uzun oyunda donmama)
 - Hissəciklər üçün **sıfır-zibil** (struct-of-arrays, obyekt hovuzu) sistemi
 - Render dövrü yalnız animasiya olanda işləyir → batareyaya qənaət
-- Barmaqla aparılan fiqur ayrıca kiçik qatdadır (`drag-layer.js`): barmaq hərəkətində yalnız onun yeri dəyişir,
-  böyük lövhə yalnız hədəf xana dəyişəndə çəkilir
+- Səhnə qatlara bölünüb (`layers.js`): lövhə, səbət, partlayış, uçan yazılar, barmaqdakı fiqur (`drag-layer.js`) —
+  hər kadr yalnız dəyişən qat çəkilir; heç nə tərpənmirsə, heç nə çəkilmir
+- Səslər qabaqcadan, boş vaxtda hazırlanır (`synth.js` → `audio.js`): oyunda hazır bufer çalınır
+- Titrəşim bütöv naxış kimi bir çağırışla gedir (`haptics.js` + `DevicePlugin.java`)
+- Reklam oyun gedərkən yüklənmir, yalnız oyunçu gözləyən anlarda (`services/ads.js`)
 - Görünməyən ekranlar (menyu, xəritə) oyun vaxtı tam söndürülür, fonun böyük işıqları donur
 - 3 sürət pilləsi (`perf.js`): kadrlar gecikirsə, oyun effektləri özü azaldır (telefon qızanda da); Ayarlar → Qrafika
-  ilə əl ilə seçilir. Ayarlarda versiya yazısına toxunanda son oyunun ölçüləri (FPS, toxunuş gecikməsi) görünür
+  ilə əl ilə seçilir. Ayarlarda versiya yazısına toxunanda son oyunun ölçüləri (FPS, ən uzun kadrlar və səbəbi,
+  toxunuş gecikməsi, yığmanın növü) görünür
 - Arxa plana keçəndə səs dayanır, oyun yaddaşa yazılır
 - Test: 1500 gedişlik avtomatik oyun — xəta yoxdur, yaddaş sabit (~5 MB), hər gediş < 4 ms
 
@@ -145,7 +149,7 @@ Fiqurları taxtaya sürüşdür, sıraları və sütunları doldur — partlası
 Hər `push`-dan sonra GitHub Actions avtomatik APK yığır:
 1. Repozitoriyada **Actions → Android APK** bölməsinə keç
 2. Son uğurlu işə (✅) daxil ol → aşağıda **Artifacts → `kuboland-apk`** faylını yüklə
-3. Zip-i aç, `kuboland-debug.apk` faylını telefona köçür və quraşdır
+3. Zip-i aç, `kuboland.apk` faylını telefona köçür və quraşdır
    (lazım olsa "Naməlum mənbələrdən quraşdırma"ya icazə ver)
 
 `v1.0.0` kimi teq (`git tag v1.0.0 && git push --tags`) yaratsan, APK avtomatik **Releases** bölməsinə də əlavə olunur.
@@ -198,7 +202,9 @@ www/                    ← oyunun özü (veb-tətbiq)
     particles.js        yüksək performanslı hissəcik sistemi
     board.js            taxta məntiqi (bit-maskalar)
     generator.js        ağıllı fiqur generatoru (həll yoxlaması ilə)
-    audio.js            səs sintezi + generativ musiqi
+    synth.js            səs sintezi: alətlər, 8 səs paketi, səsi buferə yazan studiya
+    audio.js            hazır səsləri çalan mühərrik + generativ musiqi
+    layers.js           oyun səhnəsinin qatları, uçan yazılar, silkələnmə
     haptics.js          titrəşim
     ui.js, icons.js     menyular, modallar, ikonlar (pəncərələr üst-üstə: alttakı heç vaxt sönmür — titrəmə yoxdur)
     avatars.js          34 avatar (SVG portretlər, qradiyentlər sənəddə bir dəfə)

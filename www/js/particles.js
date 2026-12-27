@@ -26,6 +26,7 @@ export class Particles {
   constructor(max = 900) {
     this.max = max;
     this.limit = max;
+    this.span = 1; // ömür əmsalı: zəif telefonda hissəciklər tez sönür, effekt qatı tez dincəlir
     this.n = 0;
     this.x = new Float32Array(max);
     this.y = new Float32Array(max);
@@ -57,6 +58,7 @@ export class Particles {
       return;
     }
     const i = this.n++;
+    life *= this.span;
     this.type[i] = type;
     this.x[i] = x;
     this.y[i] = y;
