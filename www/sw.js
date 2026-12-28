@@ -1,7 +1,7 @@
 // Service Worker — oyunu tam oflayn işlədir
 // Keşin adı hər veb yerləşdirməsində avtomatik dəyişir (pages.yml commit SHA-sını yazır) —
 // köhnə versiyanın faylları brauzerdə qalmır
-const CACHE = 'kuboland-v1.10.11';
+const CACHE = 'kuboland-v1.10.12';
 const ASSETS = [
   './',
   'index.html',

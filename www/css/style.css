@@ -6186,3 +6186,73 @@ svg {
   background: linear-gradient(135deg, rgba(255, 170, 60, 0.2), rgba(255, 90, 160, 0.16));
   border-color: rgba(255, 200, 120, 0.38);
 }
+
+/* ───────── Uzun yazılar (rusca, dar telefonlar): heç bir ad düymədən və kartdan kənara çıxmır ───────── */
+/* Ayarlar: seçim düymələri ad ilə yan-yana sığmayanda alt sətrə keçir */
+.lang-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.lang-row .seg {
+  margin-left: auto;
+}
+/* Kolleksiya: qiymət bölünmür ("3 500"), ada yer çatmayanda özü alt sətrə keçir */
+.theme-card {
+  display: flex;
+  flex-direction: column;
+}
+.tc-foot {
+  flex-wrap: wrap;
+}
+.tc-state {
+  flex: none;
+  white-space: nowrap;
+}
+/* Xəritə: dünyanın hədiyyəsinin adı tam görünür */
+.jw-reward {
+  max-width: 76%;
+}
+/* Uğurlar: ad tam görünür, pillənin nişanı son sözün yanındadır */
+.ach-title {
+  display: block;
+  line-height: 1.25;
+}
+.ach-title b {
+  overflow: visible;
+  white-space: normal;
+}
+.ach-title em {
+  display: inline-block;
+  margin-left: 6px;
+}
+@media (max-width: 375px) {
+  .hm-row {
+    grid-template-columns: 1fr 40px 46px;
+    gap: 7px;
+  }
+  [lang='ru'] .mode-card {
+    gap: 6px;
+    padding: 9px 7px;
+  }
+  [lang='ru'] .mc-txt b {
+    font-size: 14px;
+  }
+}
+@media (max-width: 340px) {
+  .hm-row {
+    grid-template-columns: 1fr 26px 42px;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  [lang='ru'] .mc-ic {
+    width: 28px;
+    height: 28px;
+    padding: 5px;
+  }
+  [lang='ru'] .mc-txt b {
+    font-size: 12px;
+  }
+  .pf-link {
+    font-size: 12px;
+  }
+}
